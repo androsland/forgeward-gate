@@ -911,8 +911,8 @@ gate run where the reviewers come back as receipts:
 - **`TODOS.md`** gains two entries:
   - a check against an interrupted run's snapshot (§5.4);
   - the Codex runtime pin. One hole review reported that its live session's spawn catalog did
-    not list `gpt-5.6-terra`, which Step 2 pins. That is an interface observation, not a tested
-    launch failure.
+    not list `gpt-5.6-terra`, which Step 2 pinned at the time. The 0.34.0 runtime decision
+    in `DECISIONS.md` supersedes that pin.
 - **Release.** A `DECISIONS.md` entry, a CHANGELOG `### Fixed` entry, and the four version
   files move to 0.32.0 together.
 
@@ -992,7 +992,8 @@ Each follows the 0.17.0 port pattern. Departures are stated per reviewer.
 
 - **File and runtime.** The file is `agents/<name>-reviewer.md`, with frontmatter
   `tools: Read, Grep, Glob, Bash`, `model: sonnet` and `effort: medium`. The Codex launch
-  passes `gpt-5.6-terra`, `reasoning_effort: medium` and `fork_turns: none`. The reviewer joins
+  passes the run's resolved model, `reasoning_effort: medium` and `fork_turns: none`.
+  The reviewer joins
   both enumerations in `test/dual-client-test.sh` and the Step 2b `subagent_type` list (PR 2
   split Step 2 into 2a–2d; the list and both runtime paths are in 2b).
 - **Read-only paragraph.** It is carried verbatim from the existing reviewers: no scratch
@@ -1583,11 +1584,11 @@ paragraph restates:
 
 - the Claude Code `subagent_type`, and the rule that a launch receipt is never a result
   (§5.3);
-- the three Codex literals: `model: "gpt-5.6-terra"`, `reasoning_effort: "medium"` and
+- the frozen Codex settings: `model: "<resolved-model>"`, `reasoning_effort: "medium"` and
   `fork_turns: "none"`;
 - Codex's await-the-final-message rule.
 
-`test/dual-client-test.sh` asserts the three literals and `forgeward:red-team-reviewer` **inside
+`test/dual-client-test.sh` asserts reuse of those settings and `forgeward:red-team-reviewer` **inside
 that paragraph's sub-range**. That range runs from its heading to the next one. Today's
 assertions match anywhere in Step 2, so they cannot tell stage 1 from stage 2.
 

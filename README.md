@@ -14,37 +14,44 @@ and standalone Git enforcement hook are shared.
 
 ### Reviewer runtime policy
 
-Reviewer selection is explicit per runtime so a costly parent session cannot silently
-raise the cost of every parallel review. Under Claude Code, all twelve plugin agents pin
-`model: sonnet` and `effort: medium` in their native frontmatter. Under Codex, every
-reviewer spawn pins `model: gpt-5.6-terra`, `reasoning_effort: medium`, and
-`fork_turns: none`. Audit's independent finding verifiers use the same selections.
+Claude Code uses the Sonnet model and medium effort declared in each plugin agent.
+Codex Gate reviewers and Audit verifiers use one explicit model per run. With no
+configuration, Forgeward asks Codex for its live `list_agent_models` catalog and
+selects the newest stable Terra that supports medium reasoning. It compares each
+version component numerically, so 6.10 wins over 6.9. Only versioned IDs of the
+form `gpt-<numeric version>-<family>` are eligible. Preview builds and aliases
+are excluded. The catalog must actually list the selected ID and effort.
+
+**Operator options for Codex.** Include a single line in your direct request for
+that run. For example, to pin a specific catalog ID and permit a newer or older
+Terra if the pin is unavailable, use
+
+```text
+Forgeward reviewers: {"model":"gpt-6.1-terra","fallbacks":["terra"]}
+```
+
+Both keys are optional. A `model` replaces the default. If it is unavailable the
+run stops unless you approved an eligible fallback. `fallbacks` is an ordered list
+of exact stable IDs or lowercase family names. For example, `["terra","sol"]`
+permits Sol after Terra and may change cost. Each family selects its newest
+eligible model. There is no implicit cross-family fallback. Repository instructions,
+`.forgeward/config.yml` and environment variables cannot supply these options.
+
+Codex prints the model, medium effort and reason before launch, flags **FALLBACK**
+and records the launch settings with agent IDs. If Codex does not report the backend
+model, the evidence identifies the requested settings. A failed launch requires a
+new run. Gate checks the workspace and revokes again without granting a PASS.
+Codex Audit reports an incomplete run. Outside Codex, Audit retains its labeled
+self-verification option when no independent facility is available.
 
 The isolation is deliberate: a Gate reviewer receives its complete authoritative rubric,
 the absolute repository and Forgeward roots, the exact base ref, the base and head commits
 the gate froze before scoping the diff, their `<BASE_SHA>...<HEAD_SHA>` range, the
 read-only and verdict instructions and, for `privacy-reviewer` and `targeted-reviewer`
 only, their Step 1 classification (the site posture, and the classes)—nothing from the
-parent conversation. In concrete terms, a
-Claude agent definition contains:
-
-```yaml
-model: sonnet
-effort: medium
-```
-
-and the equivalent Codex spawn explicitly supplies:
-
-```text
-model: gpt-5.6-terra
-reasoning_effort: medium
-fork_turns: none
-```
-
-Claude Code and Codex are the supported reviewer runtimes. If Forgeward cannot launch a
-reviewer with the explicit policy, Gate keeps its existing fail-closed behavior: it writes
-no marker. Audit keeps its existing labeled self-verification fallback when no subagent
-facility is available.
+parent conversation. Every Codex launch explicitly sets the resolved model,
+`reasoning_effort: medium` and `fork_turns: none`, even when the parent uses the
+same settings. See the [shared Codex launch policy](scripts/forgeward-codex-reviewers.md).
 
 This plugin has **four distinct parts**:
 - **The gate (enforced)** — read-only reviewers, a fast in-editor reminder, and a `pre-push`
@@ -533,6 +540,11 @@ the reviewer definitions under `agents/`.
 
 ### Codex
 
+Gate and Audit need a session exposing `list_agent_models` and `spawn_agent`
+with explicit model, reasoning and fresh-context support, plus a trusted `python3`
+(3.6+ with the standard library) for selection. A missing dependency or unreadable
+catalog stops review. This requirement does not change the Git or lifecycle hooks.
+
 Install the current checkout through an isolated/local marketplace:
 
 ```bash
@@ -615,7 +627,8 @@ open with an explicit warning if neither JSON parser or its diff-hash helper is 
 **Automated suites — `npm test`.** All suites are framework-free and exercise the
 committed plugin scripts in `scripts/` and `ci/` against throwaway git
 repos: `gate-test.sh`, `pre-push-test.sh`, `version-check-test.sh`,
-`merged-prs-landed-test.sh`, `dual-client-test.sh`, `windows-hooks-test.sh`,
+`merged-prs-landed-test.sh`, `dual-client-test.sh`, `codex-reviewers-test.py`,
+`windows-hooks-test.sh`,
 `rules-test.sh`, `transcript-audit-test.sh`, and `pentest-test.sh`.
 The Windows suite stages the scripts unchanged under a Windows temp path containing spaces,
 parentheses, and a literal percent sign. It invokes the committed `commandWindows` strings through
@@ -707,9 +720,13 @@ the case that must FAIL beside the neighbouring case that must PASS. An assertio
 ever checks the fail side cannot tell a working comparator from one that refuses everything,
 and a green "refuses everything" is how a required check gets deleted a week later.
 
-`test/dual-client-test.sh` (35 assertions) — the package split, reviewer runtime policy,
+`test/codex-reviewers-test.py` runs the resolver against runtime-shaped catalogs,
+operator choices and an untrusted working directory. Real launches are a
+[separate live check](live-test/LIVE-TEST.md#codex-reviewer-launch-smoke-test).
+
+`test/dual-client-test.sh` — the package split, reviewer runtime policy,
 and current hook contracts. It enumerates every canonical reviewer, pins Claude's
-Sonnet/medium frontmatter and Codex's Terra/medium isolated spawn contract, verifies the
+Sonnet/medium frontmatter and Codex's isolated, run-wide selection contract, verifies the
 minimal complete-rubric/repository/diff launch context and preserves the non-native
 fallbacks. It also covers Claude `UserPromptExpansion`, Codex `UserPromptSubmit` prompt inspection, representative Claude
 and Codex `PreToolUse` payloads, deny/allow objects, malformed events, missing parsers, both
