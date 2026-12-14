@@ -1082,15 +1082,6 @@ themselves so that none of them requires the commit to be actionable.
   paths only, since a halt on every difference would fire after every interrupt and teach
   people to ignore it. Measure how often a reviewer outlives an interrupt before building
   it. **Priority:** P2
-- **Codex's live spawn catalog may not offer the pinned reviewer model.** (hole review of
-  the PR 2 revision, 2026-11-17) Step 2 pins every Codex reviewer launch to
-  `model: "gpt-5.6-terra"`. A Codex consult running `gpt-6.1-sol` reported that its
-  session's `spawn_agent` model catalog did not list `gpt-5.6-terra`. That is an interface
-  observation, not a tested launch failure. If it holds, every Codex gate run ends
-  launch-failed, which is fail-closed but unusable. **What would settle it:** one real Codex
-  gate run on a one-line diff, recording whether the pinned launch is accepted.
-  **Priority:** P2
-
 - **LIVE-TEST 5d points at the wrong fixture, and its section labels collide with SKILL's.**
   (final whole-branch reviews of the PR 2 branch, 2026-11-17) 5d step 1 sends the tester to
   section 4's fixture for a run firing three or more reviewers; 5c is the many-reviewer
@@ -2966,6 +2957,15 @@ never about `master`.**
 Pass 4 (2026-08-18) cleared the deferral the 0.13.0 entry recorded: that split was held
 back deliberately so a four-figure prose diff would not bury a script change, and it
 shipped on its own branch instead.
+
+- **Codex's live spawn catalog may not offer the pinned reviewer model.**
+  (Raised 2026-11-17, addressed on `fix/codex-reviewer-resolution`, 2026-12-14.)
+  The local-ci gate hit this with 0.33.0. Gate and Audit now resolve a single
+  eligible reviewer per run from the live catalog. The launch smoke test requested
+  `gpt-6.1-terra` at medium with fresh contexts on a one-line fixture. Both
+  maintainability and testing returned final verdicts and the workspace check was
+  clean. This exercises dispatch only. The installed gate still requires separate
+  clearance for the change itself.
 
 - **`targeted` is ported: money, gate, auth and secret code get a reviewer of their own.**
   (0.33.0, branch `feat/targeted-reviewer`, 2026-11-18. Merged as #73 on 2026-11-19, merge

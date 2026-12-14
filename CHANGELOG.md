@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.34.0 — Unreleased
+
+### Fixed
+
+- Codex Gate and Audit now select the newest stable Terra with medium reasoning from
+  the live spawn catalog. Operators can pin a model and approve ordered fallbacks.
+  Selection is visible and stays fixed for the run. A failed selection or launch
+  leaves the review incomplete.
+
+### Upgrading
+
+- Codex reviews require `list_agent_models`, explicit isolated spawns and Python 3.6+
+  as `python3`. Claude Code stays on Sonnet with medium effort. Marker and hook
+  formats are unchanged.
+
 ## 0.33.0 — 2026-11-18
 
 ### Added

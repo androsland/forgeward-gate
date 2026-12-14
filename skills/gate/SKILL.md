@@ -26,8 +26,8 @@ re-runs the gate.
 This skill is shared by Claude Code and Codex. Resolve `<forgeward-root>` once before
 running any bundled command:
 
-- If `PLUGIN_ROOT` or `CLAUDE_PLUGIN_ROOT` is non-empty, use that value.
-- Otherwise, in Codex, derive it from the exact absolute path of this loaded `SKILL.md`
+- Outside Codex use the non-empty plugin variable `CLAUDE_PLUGIN_ROOT` or `PLUGIN_ROOT`.
+- In Codex always derive it from the exact absolute path of this loaded `SKILL.md`
   shown in Codex's available-skills catalog. This file is
   `<forgeward-root>/skills/gate/SKILL.md`, so remove that exact suffix and canonicalize
   the result. This is deterministic path derivation from the selected skill, not a
@@ -561,6 +561,15 @@ git rev-parse --show-toplevel
 
 ### 2b — Launch
 
+**Codex only, once at run start, after 2a and before any spawn:** read and follow
+`<forgeward-root>/scripts/forgeward-codex-reviewers.md` from the installed plugin.
+Freeze its result for every fired reviewer. If resolution fails (including missing
+instructions), report the reason, mark all reviewers **not-started** and follow
+**launch-failed** below through 2c, 2d and Step 3. If the model disappears or a
+launch conflicts with the frozen settings, treat that as a failed launch too.
+Never re-resolve or switch models mid-run. Keep the selection and launch evidence
+with the run id and reviewer ids in the gate report, outside the PASS marker.
+
 The launch context is intentionally small. Every reviewer gets its complete applicable
 rubric, the absolute repository root, the resolved forgeward root when the rubric needs
 it, `<base>` exactly as Step 0 returned it, `<BASE_SHA>` and `<HEAD_SHA>` exactly as
@@ -586,11 +595,9 @@ For each fired reviewer, spawn it in parallel. Select the runtime path automatic
 `forgeward:performance-reviewer`, `forgeward:api-contract-reviewer`,
 `forgeward:data-migration-reviewer`). The selected plugin agent supplies the complete
   rubric as its agent definition. Give the Agent only the launch context listed above.
-- **Codex:** use its subagent/collaboration facility. Every reviewer spawn call MUST
-  explicitly pass `model: "gpt-5.6-terra"`, `reasoning_effort: "medium"`, and
-  `fork_turns: "none"`. These are per-launch settings: do not omit them even when the
-  parent already uses Terra/medium, and do not translate them from a parent running
-  `gpt-5.6-sol`, high reasoning, or any other configuration. For each reviewer, tell the
+- **Codex:** every `spawn_agent` call must explicitly pass the frozen
+  `model: "<resolved-model>"`, `reasoning_effort: "medium"`, and `fork_turns: "none"`.
+  Never inherit parent settings. For each reviewer, tell the fresh,
   isolated subagent to read the complete authoritative rubric at
   `<forgeward-root>/agents/<reviewer>.md`. Pass the resolved absolute
   `<forgeward-root>` in the prompt and tell the reviewer to substitute it literally for
@@ -632,7 +639,7 @@ Each fired reviewer ends in exactly one state:
 | **errored** | the runtime reported that it failed, or that it timed out and has ended |
 | **stopped** | the gate stopped it, and the runtime confirmed the stop |
 | **unconfirmed** | the gate asked for a stop, and the runtime did not confirm it |
-| **not-started** | Codex only: never launched, because an earlier launch failed |
+| **not-started** | Codex only: never launched, because resolution or a launch failed |
 
 Go on to 2d once every fired reviewer is in one of these states.
 

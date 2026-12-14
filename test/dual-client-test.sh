@@ -92,17 +92,6 @@ done
   || nok "Claude reviewer effort policy"
 
 gate_step2="$(sed -n '/^## Step 2 — Run the fired reviewers/,/^## Step 3 — Decide/p' "$PLUGIN/skills/gate/SKILL.md")"
-case "$gate_step2" in
-  *'model: "gpt-5.6-terra"'*'reasoning_effort: "medium"'*)
-    ok "Codex reviewer launches explicitly select gpt-5.6-terra with medium reasoning" ;;
-  *) nok "Codex reviewer model and reasoning policy" ;;
-esac
-case "$gate_step2" in
-  *'fork_turns: "none"'*'gpt-5.6-sol'*'high reasoning'*'any other configuration'*)
-    ok "Codex reviewer launches isolate context and cannot inherit another parent configuration" ;;
-  *) nok "Codex reviewer parent isolation policy" ;;
-esac
-
 gate_reviewers_ok=true
 while IFS= read -r reviewer; do
   case "$gate_step2" in *"forgeward:$reviewer"*) ;; *) gate_reviewers_ok=false ;; esac
@@ -313,9 +302,40 @@ done
   || nok "gate allowed-tools" "$(printf '%s' "$gate_tools" | tr '\n' ',')"
 
 audit_policy="$(sed -n '/^## Runtime compatibility/,/^<!-- PORTED AUDIT PHASES/p' "$PLUGIN/skills/audit/SKILL.md"; sed -n '/^\*\*Parallel verification\.\*\*/,/^\*\*Give the verifier/p' "$PLUGIN/skills/audit/SKILL.md")"
+# The runtime owns spawn_agent. Check the actual launch sections separately from
+# the executable selector tests. An example in another phase must not satisfy them.
+audit_launch="$(sed -n '/^\*\*Parallel verification\.\*\*/,/^\*\*Give the verifier/p' "$PLUGIN/skills/audit/SKILL.md")"
+policy_ref='<forgeward-root>/scripts/forgeward-codex-reviewers.md'
+policy_doc="$(cat "$PLUGIN/scripts/forgeward-codex-reviewers.md")"
+case "$policy_doc" in
+  *'direct request for this run'*'list_agent_models** tool once'*'python3 -I -S "<forgeward-root>/scripts/forgeward-codex-reviewers.py"'*'Never guess'*'**FALLBACK**'*'ordinary default role'*'missing id'*'launch failure'*)
+    ok "shared policy requires the live catalog, isolated helper and explicit launch evidence" ;;
+  *) nok "shared Codex reviewer policy" ;;
+esac
+for skill in gate audit; do
+  if [ "$skill" = gate ]; then launch="$gate_2b"; else launch="$audit_launch"; fi
+  skill_text="$(cat "$PLUGIN/skills/$skill/SKILL.md")"
+  if [ "$(count_in "$skill_text" "$policy_ref")" -eq 1 ] \
+    && [ "$(count_in "$skill_text" 'model: "<resolved-model>"')" -eq 1 ] \
+    && ! grep -Eq 'model:[[:space:]]*"?gpt-' <<<"$skill_text" \
+    && has "$launch" 'Never re-resolve or switch models mid-run.' \
+    && case "$launch" in
+      *'spawn_agent'*'model: "<resolved-model>"'*'reasoning_effort: "medium"'*'fork_turns: "none"'*) true ;;
+      *) false ;;
+    esac; then
+    ok "$skill explicitly launches fresh reviewers with one frozen model and medium reasoning"
+  else
+    nok "$skill Codex reviewer launch policy"
+  fi
+done
+case "$gate_2b" in
+  *"$policy_ref"*'If resolution fails'*'**not-started**'*'**launch-failed**'*'model disappears'*'failed launch'*'Never inherit parent settings'*'After a failed launch, launch no more'*)
+    ok "missing or withdrawn Codex model takes the launch-failed path through accounting and workspace check" ;;
+  *) nok "Gate resolution and launch failure path" ;;
+esac
 case "$audit_policy" in
-  *'model: sonnet'*'effort: medium'*'model: gpt-5.6-terra'*'reasoning_effort: medium'*'fork_turns: none'*'absolute repository root'*)
-    ok "Audit verifier launches share the explicit Claude and Codex runtime policy" ;;
+  *'model: sonnet'*'effort: medium'*'before Phase 0'*"$policy_ref"*'halt as incomplete'*'Never inherit parent settings'*'absolute repository root'*'model disappears'*'halt as incomplete'*)
+    ok "Audit resolves before Phase 0 and fails closed on a lost verifier" ;;
   *) nok "Audit verifier runtime policy" ;;
 esac
 
@@ -718,7 +738,7 @@ run_hook pretooluse "$codex_pre"
 # Version agreement across every version-bearing manifest. The Codex marketplace has
 # no version field in the current schema and points to the local plugin manifest.
 versions="$(jq -r '.version' "$PLUGIN/package.json" "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.codex-plugin/plugin.json"; jq -r '.plugins[0].version' "$PLUGIN/.claude-plugin/marketplace.json")"
-if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.33.0 ] \
+if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.34.0 ] \
   && [ "$(jq -r '.plugins[0].source.path' "$PLUGIN/.agents/plugins/marketplace.json")" = './' ] \
   && [ "$(jq -r '.plugins[0].name' "$PLUGIN/.agents/plugins/marketplace.json")" = forgeward ]; then
   ok "all four version-bearing manifests agree and Codex marketplace resolves locally"

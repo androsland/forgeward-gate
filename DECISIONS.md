@@ -5,6 +5,38 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — resolve the Codex reviewer once from the session's spawn catalog
+
+**Date:** 2026-12-14 · **Version:** 0.34.0 (unreleased)
+
+This supersedes the fixed Codex ID and Codex Audit failure behavior in the
+0.26.0 runtime decision. The local-ci gate stalled when the pinned model left the
+catalog. The live tool listed `gpt-6.1-terra` with medium support. It gave us
+versioned IDs and effort lists, without a stable-channel flag or a verified alias.
+
+The orchestrator calls `list_agent_models` once. The collaboration tools live in
+the session, outside shell scripts. The installed helper takes the verbatim text
+and one line of JSON on stdin. Python 3 in isolated mode gives both skills one
+parser, integer version comparisons and no imports from the checkout. This adds
+a Codex review dependency. If the catalog format becomes unreadable, stop and
+report it. The model list from another client could have different permissions.
+
+A stable candidate has a numeric dotted or integer version, one family token,
+no suffix or prerelease designation and explicit medium support. Select the newest
+eligible Terra. Only a direct per-run operator instruction can replace that choice
+or approve an ordered fallback. This keeps cost and family decisions out of the
+reviewed tree and avoids ambient configuration. Freeze the exact returned ID
+before dispatch. A rejected launch ends the run even if a fallback was approved.
+A model switch would mix evidence from reviewers chosen under different conditions.
+
+Gate resolves after the initial revoke and snapshot so failure goes through reviewer
+accounting, the workspace check and final revoke. Audit resolves before Phase 0.
+A Codex failure cannot become a self-review. Claude Code's native settings and
+other runtimes' existing behavior stand. Report the selection and distinguish
+explicit launch arguments from independently reported runtime values. An accepted
+agent id proves neither completion nor the identity of the backend. Model evidence
+belongs in review reports. The marker still certifies the frozen diff and run.
+
 ## DECISION — `targeted` is ported, and it reads the reviewed commit
 
 **Date:** 2026-11-18 · **Version:** 0.33.0

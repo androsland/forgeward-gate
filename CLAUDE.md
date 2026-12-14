@@ -390,7 +390,10 @@ commit that was fixing it — a line number cannot survive its own fix.
 - **Reviewer model and effort are properties of the runtime launch, never of the parent
   session.** Claude Code's native plugin-agent frontmatter pins every
   `agents/*-reviewer.md` to `model: sonnet` and `effort: medium`; Codex Gate spawns pin
-  `model: gpt-5.6-terra`, `reasoning_effort: medium` and `fork_turns: none`. Audit's
+  the model resolved once by `scripts/forgeward-codex-reviewers.md` from the live
+  spawn catalog, `reasoning_effort: medium` and `fork_turns: none`. Default to the newest
+  stable eligible Terra. Only a direct operator request may change the model or approve
+  fallbacks. A resolution or launch failure follows the launch-failed path. Audit's
   independent verifiers use the same runtime selections. A new reviewer must join both
   enumerations in `test/dual-client-test.sh`, and a new subagent launch in any Forgeward
   skill must make the same runtime choice explicitly. Gate launch prompts carry only the
@@ -399,8 +402,8 @@ commit that was fixing it — a line number cannot survive its own fix.
   group, `targeted`'s classes when it fires (each hint to its own reviewer only),
   read-only instruction and verdict format. Do not pass the parent conversation or a
   suspected finding: inheritance raises both cost and anchoring risk. An unknown runtime
-  keeps the existing fail-closed Gate fallback; Audit keeps its labeled self-verification
-  fallback.
+  keeps the existing fail-closed Gate fallback. Only outside Codex may Audit use its
+  labeled self-verification fallback when no independent facility exists.
 - **What a reviewer BLOCKS is the remit that matters, not what it prints.** Critical/High
   is the only bar that fails a gate, so a pack pinned at Low widens the *reporting* surface
   and leaves the *blocking* surface bit-for-bit unchanged. That is how `rules/env-config.yml`

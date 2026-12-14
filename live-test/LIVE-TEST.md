@@ -876,7 +876,8 @@ over-read:
   the verdicts. A green `npm test` says nothing about any of it.
 - **A stamp here is one model, one runtime, one day.** Reviewer model and effort are
   properties of the runtime launch — Claude Code pins `model: sonnet` / `effort: medium`
-  in the agent frontmatter, Codex Gate spawns pin `gpt-5.6-terra` / `medium`. A stamp
+  in the agent frontmatter, Codex Gate spawns pin the run's resolved ID / `medium`.
+  Record the concrete ID and whether the runtime confirmed it. A stamp
   taken on one of those does not carry to the other, and re-running on both is the
   stronger test.
 - **The fixture is JavaScript.** Three of the five quality rubrics are language-agnostic
@@ -886,6 +887,23 @@ over-read:
   axes have far more to look at.
 
 ---
+
+### Codex reviewer launch smoke test
+
+In a disposable repository with a small committed code change, use the installed
+Codex Gate with no override. Compare its announcement with the live
+`list_agent_models` result. Inspect the spawn arguments for two different axes.
+Both must use the same newest eligible Terra, explicit medium and `fork_turns: none`.
+Check for separate ids, final verdicts from both ids and one clean workspace check.
+A partial smoke exercise of those launches alone must never write a marker.
+
+For a negative run, explicitly pin a previously listed ID now absent from the
+session, without fallbacks. Expect an actionable resolution failure, no spawns,
+a workspace check and revocation. If the test runtime supports withdrawing the
+selected model **after** resolution, withdraw it at the second spawn. Require
+launch-failed accounting of the first id, no switch or further launch, the same
+workspace check and no fresh marker. Record this as untested when the runtime
+cannot inject that failure. Automated tests cover the instructions for that path.
 
 ## 5d. Step 2 waits for every reviewer, and the workspace check sees your edits
 

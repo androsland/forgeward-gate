@@ -32,8 +32,8 @@ Everything you write goes outside the repository — see *Where the report goes*
 ## Runtime compatibility
 
 This skill is shared by Claude Code and Codex. Resolve `<forgeward-root>` once before
-running any bundled command. Use a non-empty `PLUGIN_ROOT` or `CLAUDE_PLUGIN_ROOT` when
-available. Otherwise, in Codex, derive it from the exact absolute path of this loaded
+running any bundled command. Outside Codex use a non-empty `CLAUDE_PLUGIN_ROOT` or
+`PLUGIN_ROOT`. In Codex always derive it from the exact absolute path of this loaded
 `SKILL.md` shown in the available-skills catalog: remove the exact suffix
 `/skills/audit/SKILL.md` and canonicalize the result. This is deterministic path
 derivation from the selected skill, not a cache-path guess. Verify that the result
@@ -46,12 +46,14 @@ Where this skill says to use the Agent tool, use Claude Code's Agent tool or Cod
 subagent/collaboration facility with the same cost-conscious policy as the gate:
 
 - Claude Code verifier calls explicitly use `model: sonnet` and `effort: medium`.
-- Codex verifier calls explicitly use `model: gpt-5.6-terra`,
-  `reasoning_effort: medium`, and `fork_turns: none`.
+- In Codex, once at audit start before Phase 0, read and follow
+  `<forgeward-root>/scripts/forgeward-codex-reviewers.md` from the installed plugin.
+  Freeze its result for every Phase 12 verifier. If resolution fails (including missing
+  instructions), report the reason and halt as incomplete. Never inherit parent settings.
 
-Never inherit either setting from the parent session. If neither facility is available,
-use the documented self-verification fallback and label it honestly; that fallback is
-intentionally unchanged.
+The labeled self-verification fallback for runtimes without a subagent facility
+outside Codex is intentionally unchanged. In Codex a missing catalog, missing
+facility or failed launch always leaves the audit incomplete.
 
 This skill's `allowed-tools` deliberately exclude `Edit` and `Write`, which removes the
 direct write path. **It does not close the surface, and reading it as "structurally
@@ -1150,9 +1152,10 @@ linked to the original.
 **Parallel verification.** For each candidate, spawn an independent verifier with the
 runtime's subagent facility (Claude Code Agent or Codex collaboration), using the exact
 runtime policy above on every call. A Claude Agent call explicitly passes
-`model: sonnet` and `effort: medium`. A Codex collaboration spawn explicitly passes
-`model: gpt-5.6-terra`, `reasoning_effort: medium`, and `fork_turns: none` even when
-those match the parent. Give it the absolute repository root, then the candidate file
+`model: sonnet` and `effort: medium`. Every Codex `spawn_agent` call explicitly passes
+the frozen `model: "<resolved-model>"`, `reasoning_effort: "medium"`, and
+`fork_turns: "none"`. Never re-resolve or switch models mid-run.
+Give it the absolute repository root, then the candidate file
 path and line **only** — not your reasoning, which anchors it — plus the complete FP
 rules and verification instructions, and ask: *read the code at this location; is there
 a real vulnerability here; score 1-10; below 8, explain why not.* For a secret candidate,
@@ -1160,7 +1163,11 @@ give it the record Phase 2 printed in place of a location to read, and tell it n
 open the file, as Phase 2 says. A `tracked:` `.env` is graded by Phase 2's rule, not by
 the verifier's score: the verifier checks from the path alone that the file is neither a
 template nor a test fixture, then records confidence 8, `UNVERIFIED`, validity unknown.
-Launch them in one message so they run in parallel. Audit verifiers are whole-repo candidate checks, not
+Launch in parallel as capacity permits (one message on Claude Code). On Codex, record
+each candidate's agent id and wait for its own final result. If the model disappears,
+a launch conflicts with the frozen settings or a result is incomplete, stop further
+launches, account for pending verifiers, report the reason and halt as incomplete.
+Never score an unverified candidate on a verifier's behalf. Audit verifiers are whole-repo candidate checks, not
 gate reviewers, so do not add an irrelevant gate base/head range to their context.
 
 **Give the verifier the anti-manipulation rule too, verbatim** — it is the one agent that
@@ -1172,11 +1179,15 @@ file that talks its way to a 6 is silently gone.
 
 **A low score DEMOTES, it does not delete.** Anything the verifier scores below the active
 gate moves to the report's appendix with its score and the verifier's reason, so a
-suppression attempt is visible in the report instead of absent from it. If the Agent tool
+suppression attempt is visible in the report instead of absent from it. Only outside Codex, if the Agent tool
 is unavailable, self-verify with a skeptic's eye and label it
 `Self-verified — independent sub-task unavailable`.
 
 ## Phase 13 — Findings report
+
+In Codex include the selection and launch evidence in the displayed report. Include
+the verifier model and effort in each applicable finding's existing `verification`
+text in Phase 14. If there were no candidates, report zero launches.
 
 **Every finding carries a concrete exploit scenario** — the step-by-step path an attacker
 would take. "This pattern is insecure" is not a finding.
