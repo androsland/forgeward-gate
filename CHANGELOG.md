@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.35.0 — Unreleased
+
+### Changed
+
+- The gate defaults to `STANDARD_PASS` after compliance and all other applicable
+  standard reviews pass. Use `/forgeward:gate --full` to include the separate
+  vulnerability review and earn `PASS`. Either result permits any branch.
+- Standard results trigger reminders at review time, on recognized editor
+  publishing commands and on each standard branch update in the Git hook.
+  A failed or incomplete full run cannot fall back to standard.
+
+### Upgrading
+
+- Reinstall the pre-push hook and re-run the gate. Both hooks require schema 6.
+  Read `result` to distinguish the tiers. The writer now requires a sixth
+  argument, `standard` or `full`.
+
 ## 0.34.0 — Unreleased
 
 ### Fixed

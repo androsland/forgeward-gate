@@ -15,11 +15,12 @@ WRITE="$PLUGIN/scripts/forgeward-write-marker.sh"
 # time, and the run is minted the way Step 2 mints it: a `--revoke` of that commit, whose
 # `RUN_ID=` line is taken and whose other output is kept off this helper's stdout. That
 # revoke withdraws the marker of every branch at the commit (see P29).
+# Callers include compliance and security so the full profile writes a PASS.
 write_marker() { # write_marker <base-ref> <fired-csv>
   local head run
   head="$(git rev-parse HEAD)"
   run="$("$WRITE" --revoke "$head" | sed -n 's/^RUN_ID=//p')"
-  "$WRITE" "$1" "$2" "$(git rev-parse "$1")" "$head" "$run"
+  "$WRITE" "$1" "$2" "$(git rev-parse "$1")" "$head" "$run" full
 }
 ZERO='0000000000000000000000000000000000000000'
 RSHA='1111111111111111111111111111111111111111'   # arbitrary "remote" sha (hook ignores it)
@@ -94,9 +95,9 @@ echo ok > src.js; git add -A; git commit -qm base; git branch -M main
 git update-ref refs/remotes/origin/main "$(git rev-parse main)"
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
-git checkout -qb g   main; echo g > g.js;  git add -A; git commit -qm g;  write_marker main "privacy" >/dev/null
+git checkout -qb g   main; echo g > g.js;  git add -A; git commit -qm g;  write_marker main "privacy,compliance,security" >/dev/null
 SHA_G="$(git rev-parse refs/heads/g)"
-git checkout -qb g2  main; echo g2 > g2.js; git add -A; git commit -qm g2; write_marker main "privacy" >/dev/null
+git checkout -qb g2  main; echo g2 > g2.js; git add -A; git commit -qm g2; write_marker main "privacy,compliance,security" >/dev/null
 SHA_G2="$(git rev-parse refs/heads/g2)"
 git checkout -qb bad main; echo b > b.js;  git add -A; git commit -qm bad          # no marker
 SHA_BAD="$(git rev-parse refs/heads/bad)"
@@ -149,7 +150,7 @@ pp "$R" "refs/tags/v1 $SHA_BAD refs/tags/v1 $RSHA"$'\n'
 # no parsing — git hands the exact ref+sha on stdin and the marker is found under the
 # shared common git dir.
 WT="$TMP/wt"; git -C "$R" worktree add -q -b wt "$WT" main >/dev/null 2>&1
-( cd "$WT"; echo w > w.js; git add -A; git commit -qm wt; write_marker main "privacy" ) >/dev/null
+( cd "$WT"; echo w > w.js; git add -A; git commit -qm wt; write_marker main "privacy,compliance,security" ) >/dev/null
 SHA_WT="$(git -C "$R" rev-parse refs/heads/wt)"
 pp "$R" "refs/heads/wt $SHA_WT refs/heads/wt $RSHA"$'\n'
 [ "$RC" = 0 ] && ok "worktree: marker from a linked worktree honored from the main checkout (exact ref on stdin)" \
@@ -182,8 +183,8 @@ pp "$R" "HEAD $SHA_BAD refs/heads/main $RSHA"$'\n'
 # write_marker's own revoke on rv2 already withdraws rv1's marker (rv1 is at the same
 # commit); that is the behaviour under test, and nothing below reads rv1's marker. The
 # revoke is run from rv1 and names the frozen commit, as Step 2 does.
-git checkout -qb rv1 main; echo rv > rv.js; git add -A; git commit -qm rv; write_marker main "privacy" >/dev/null
-git checkout -qb rv2; write_marker main "privacy" >/dev/null
+git checkout -qb rv1 main; echo rv > rv.js; git add -A; git commit -qm rv; write_marker main "privacy,compliance,security" >/dev/null
+git checkout -qb rv2; write_marker main "privacy,compliance,security" >/dev/null
 SHA_RV="$(git rev-parse refs/heads/rv2)"
 pp "$R" "refs/heads/rv2 $SHA_RV refs/heads/rv2 $RSHA"$'\n'; P29_BEFORE="$RC"
 git checkout -q rv1; "$WRITE" --revoke "$SHA_RV" >/dev/null
@@ -221,7 +222,7 @@ R3="$TMP/repo-markerget"; git init -q "$R3"
   echo base > a.txt; git add -A; git commit -qm base; git branch -M main
   git checkout -qb ungated; echo u > u.txt; git add -A; git commit -qm ungated
   git checkout -qb gated main; echo w > w.txt; git add -A; git commit -qm work
-  write_marker main "privacy" ) >/dev/null 2>&1
+  write_marker main "privacy,compliance,security" ) >/dev/null 2>&1
 SHA_MG="$(git -C "$R3" rev-parse refs/heads/gated)"
 SHA_MGU="$(git -C "$R3" rev-parse refs/heads/ungated)"
 
@@ -275,7 +276,7 @@ git -C "$R" checkout -qb secret-new main
 mkdir -p "$R/src"; printf '%s\n' "$PAT" > "$R/src/token.txt"
 git -C "$R" add src/token.txt; git -C "$R" commit -qm "secret new branch"
 SHA_SECRET_NEW="$(git -C "$R" rev-parse HEAD)"
-( cd "$R" && write_marker main testing >/dev/null )
+( cd "$R" && write_marker main testing,compliance,security >/dev/null )
 pp "$R" "refs/heads/secret-new $SHA_SECRET_NEW refs/heads/secret-new $ZERO"$'\n'
 { [ "$RC" = 1 ] \
   && { case "$OUT" in *github-pat*src/token.txt:1*'preview=[REDACTED]'*) true ;; *) false ;; esac; } \
@@ -294,7 +295,7 @@ pp "$R" "refs/heads/secret-new $SHA_SECRET_NEW refs/heads/secret-new $RSHA"$'\n'
 # P17: TODOS.md is omitted from the marker hash. Write the marker first, then add the
 # credential there: the marker stays fresh, so a block proves the independent scan ran.
 git -C "$R" checkout -qb secret-todo main
-( cd "$R" && write_marker main testing >/dev/null )
+( cd "$R" && write_marker main testing,compliance,security >/dev/null )
 printf '%s\n' "$PAT" > "$R/TODOS.md"
 git -C "$R" add TODOS.md; git -C "$R" commit -qm "deferred secret fixture"
 SHA_SECRET_TODO="$(git -C "$R" rev-parse HEAD)"
@@ -311,7 +312,7 @@ mkdir -p "$R/src"; printf '%s\n' "$PAT" > "$R/src/token.txt"
 git -C "$R" add src/token.txt; git -C "$R" commit -qm "add transient credential"
 git -C "$R" rm -q src/token.txt; git -C "$R" commit -qm "remove transient credential"
 SHA_SECRET_REMOVED="$(git -C "$R" rev-parse HEAD)"
-( cd "$R" && write_marker main testing >/dev/null )
+( cd "$R" && write_marker main testing,compliance,security >/dev/null )
 pp "$R" "refs/heads/secret-removed $SHA_SECRET_REMOVED refs/heads/secret-removed $(git -C "$R" rev-parse main)"$'\n'
 { [ "$RC" = 1 ] \
   && { case "$OUT" in *github-pat*) true ;; *) false ;; esac; } \
@@ -334,7 +335,7 @@ git -C "$R" checkout -qb benign-fixtures main
 printf 'API_KEY=\nSECRET_KEY=\n' > "$R/.env.example"
 git -C "$R" add benign.txt .env.example; git -C "$R" commit -qm "benign scanner fixtures"
 SHA_BENIGN="$(git -C "$R" rev-parse HEAD)"
-( cd "$R" && write_marker main testing >/dev/null )
+( cd "$R" && write_marker main testing,compliance,security >/dev/null )
 pp "$R" "refs/heads/benign-fixtures $SHA_BENIGN refs/heads/benign-fixtures $(git -C "$R" rev-parse main)"$'\n'
 [ "$RC" = 0 ] && [ -z "$OUT" ] \
   && ok "PII-shaped values, AWS example, empty .env.example and REDACTED placeholder -> ALLOWED silently" \
@@ -483,7 +484,7 @@ if [ -n "$REAL_GITLEAKS" ]; then
   printf '%s:src/token.txt:github-pat:1\n' "$SUPPRESSED_COMMIT" > "$R/.gitleaksignore"
   git -C "$R" add .gitleaksignore; git -C "$R" commit -qm "repository scanner suppression"
   SHA_SUPPRESSION="$(git -C "$R" rev-parse HEAD)"
-  ( cd "$R" && write_marker main testing >/dev/null )
+  ( cd "$R" && write_marker main testing,compliance,security >/dev/null )
   RAW_SUPPRESSION="$(cd "$R" && "$REAL_GITLEAKS" git \
     --log-opts="main..$SHA_SUPPRESSION" --no-banner --redact \
     --report-format=json --report-path=- . 2>&1)"; RAW_SUPPRESSION_RC=$?
@@ -520,7 +521,7 @@ XMD="$XCOMMON/forgeward-gate-markers"; XRUNS="$XCOMMON/forgeward-gate-runs"
 # (which mints the run; XRUN keeps its id), then the write with that id.
 xgate() {
   XRUN="$(cd "$RX" && "$WRITE" --revoke "$1" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-  ( cd "$RX" && "$WRITE" main privacy "$XB" "$1" "$XRUN" ) >/dev/null 2>&1
+  ( cd "$RX" && "$WRITE" main privacy,compliance,security "$XB" "$1" "$XRUN" full ) >/dev/null 2>&1
 }
 xrevoke() { ( cd "$RX" && "$WRITE" --revoke "$1" ) >/dev/null 2>&1; }
 xpush() { pp "$RX" "refs/heads/$1 $2 refs/heads/$1 $RSHA"$'\n'; }   # xpush <remote-branch> <sha>
@@ -684,7 +685,7 @@ SMD="$(git -C "$SR" rev-parse --path-format=absolute --git-common-dir)/forgeward
 sgate() { # sgate <commit>: a passing gate run on <commit> from the current checkout
   local run
   run="$(cd "$SR" && "$WRITE" --revoke "$1" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-  ( cd "$SR" && "$WRITE" main privacy "$SB" "$1" "$run" ) >/dev/null 2>&1
+  ( cd "$SR" && "$WRITE" main privacy,compliance,security "$SB" "$1" "$run" full ) >/dev/null 2>&1
 }
 sgate "$SC"
 ( cd "$SR" && echo 0.2.0 > VERSION && git commit -qam 'chore: bump version' ) >/dev/null 2>&1
@@ -765,12 +766,12 @@ P43SUP='superseded this one (or no run is recorded for that commit); nothing was
 XTL="$(git -C "$RX" rev-parse HEAD)"
 XRUN="$(cd "$RX" && "$WRITE" --revoke "$XTL" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
 printf '%s\nsecond line\n' "$XRUN" > "$XRUNS/$XTL"
-p43_aw="$(cd "$RX" && "$WRITE" main privacy "$XB" "$XTL" "$XRUN" 2>&1)"; p43_awrc=$?
+p43_aw="$(cd "$RX" && "$WRITE" main privacy,compliance,security "$XB" "$XTL" "$XRUN" full 2>&1)"; p43_awrc=$?
 xpush tl "$XTL"; p43_arc=$RC; p43_aout=$OUT
 xgate "$XTL"
 printf '%s\n%s\n' "$(printf 'c%.0s' $(seq 40))" "$XRUN" > "$XRUNS/$XTL"
 xpush tl "$XTL"
-p43_bw="$(cd "$RX" && "$WRITE" main privacy "$XB" "$XTL" "$XRUN" 2>&1)"; p43_bwrc=$?
+p43_bw="$(cd "$RX" && "$WRITE" main privacy,compliance,security "$XB" "$XTL" "$XRUN" full 2>&1)"; p43_bwrc=$?
 [ "$p43_awrc" = 0 ] && [ "$p43_arc" = 0 ] && [ "$p43_bwrc" = 1 ] && xblocked tl "$XTL" \
   && case "$p43_bw" in *"$P43SUP"*) true ;; *) false ;; esac \
   && ok "P43: run id on the first line -> the writer and the hook both accept; on the second line -> both refuse" \
