@@ -1,6 +1,6 @@
 # Codex reviewer launch policy for Gate and Audit
 
-Resolve once before the first launch, even if the parent is already using Terra.
+Resolve once before the first launch, even if the parent is already using Sol.
 Use only these two inputs.
 
 1. Default operator policy is `{}`. Accept an override only as a single line
@@ -26,7 +26,7 @@ python3 -I -S "<forgeward-root>/scripts/forgeward-codex-reviewers.py" <<'FORGEWA
 FORGEWARD_INPUT
 ```
 
-The helper chooses the newest numeric stable Terra supporting medium by default.
+By default, the helper chooses the newest stable Sol that supports medium reasoning.
 An exact `model` replaces that default. Only explicit `fallbacks` may follow a miss,
 in order, as exact IDs or families. A family selects its newest eligible version.
 The first eligible choice wins. Fallback is allowed only during resolution.

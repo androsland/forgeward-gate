@@ -896,7 +896,7 @@ over-read:
 In a disposable repository with a small committed code change, use the installed
 Codex Gate with no override. Compare its announcement with the live
 `list_agent_models` result. Inspect the spawn arguments for two different axes.
-Both must use the same newest eligible Terra, explicit medium and `fork_turns: none`.
+Both must use the same newest eligible Sol, explicit medium and `fork_turns: none`.
 Check for separate ids, final verdicts from both ids and one clean workspace check.
 A partial smoke exercise of those launches alone must never write a marker.
 

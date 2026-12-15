@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.35.1 — Unreleased
+
+### Changed
+
+- Codex Gate reviewers and Audit verifiers now default to the newest stable
+  Sol that supports medium reasoning. Terra requires an explicit override or
+  approved fallback.
+
 ## 0.35.0 — Unreleased
 
 ### Changed
