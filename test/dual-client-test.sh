@@ -13,7 +13,7 @@ write_marker() { # write_marker <base-ref> <fired-csv>
   local head run
   head="$(git rev-parse HEAD)"
   run="$("$WRITE" --revoke "$head" | sed -n 's/^RUN_ID=//p')"
-  "$WRITE" "$1" "$2" "$(git rev-parse "$1")" "$head" "$run"
+  "$WRITE" "$1" "$2,compliance,security" "$(git rev-parse "$1")" "$head" "$run" full
 }
 HASH="$PLUGIN/scripts/forgeward-diff-hash.sh"
 PREPUSH="$PLUGIN/scripts/forgeward-pre-push.sh"
@@ -58,6 +58,7 @@ frontmatter_key_count() { # frontmatter_key_count <file> <key>
 expected_reviewers="accessibility-reviewer
 ai-output-reviewer
 api-contract-reviewer
+compliance-reviewer
 data-migration-reviewer
 maintainability-reviewer
 performance-reviewer
@@ -129,7 +130,7 @@ snapshot_at="$(awk '/forgeward-workspace-guard\.sh" snapshot/{print NR; exit}' <
   && ok "Step 2 withdraws any earlier PASS before it snapshots or spawns anything" \
   || nok "Step 2 revoke ordering" "revoke=$revoke_at snapshot=$snapshot_at"
 case "$gate_step3" in
-  *'forgeward-write-marker.sh" "<base>" "<comma-separated fired reviewers>" "<BASE_SHA>" "<HEAD_SHA>" "<RUN_ID>"'*)
+  *'forgeward-write-marker.sh" "<base>" "<comma-separated fired reviewers>" "<BASE_SHA>" "<HEAD_SHA>" "<RUN_ID>" "<PROFILE>"'*)
     ok "Step 3 hands the marker writer the commits Step 0 froze and this run's id" ;;
   *) nok "Step 3 writer arguments" ;;
 esac
@@ -189,6 +190,10 @@ while IFS= read -r label; do
   fi
   prev="$label"
 done <<<"$step3_rows"
+has "$(between "$gate_step3" '**4. A reviewer returned FAIL**' '**5. A reviewer is incomplete**')" '/forgeward:gate --<PROFILE>' \
+  && has "$(between "$gate_step3" '**5. A reviewer is incomplete**' '**6. Every fired reviewer returned PASS**')" '/forgeward:gate --<PROFILE>' \
+  && ok "failure and incomplete retry commands retain the selected profile" \
+  || nok "a retry would silently change the review profile"
 section="$(between "$gate_step3" 'If the writer exits non-zero' 'Then hand off')"
 has "$section" 'forgeward-write-marker.sh" --revoke "<HEAD_SHA>"' \
   && ok "Step 3 withdraws the marker on a refused marker write" \
@@ -429,14 +434,21 @@ ro_t="$(ro_para "$TARGETED" 2>/dev/null)"
 # the classes to that reviewer only, and privacy's posture to privacy only; the marker and
 # the PASS report carry the bare name (docs/upstream-lenses-design.md §7.1).
 # The table cut starts at its header row and stops at the first line that is not a row, so a
-# row-shaped line elsewhere in Step 1 cannot satisfy the assertion; the floor is the twelve
+# row-shaped line elsewhere in Step 1 cannot satisfy the assertion; the floor is the thirteen
 # reviewers, so an empty or truncated cut fails.
 gate_tbl="$(awk '/^\| Reviewer \| Fire when/ { f = 1 } f && !/^\|/ { exit } f { print }' "$SKILL_GATE")"
 gate_tbl_rows="$(printf '%s\n' "$gate_tbl" | /usr/bin/grep -c -- '^| `')"
 gate_1d="$(sed -n '/^### Step 1d — targeted classes$/,/^## Step 2 — /p' "$SKILL_GATE" | flat)"
-[ "$gate_tbl_rows" -ge 12 ] && has "$gate_tbl" '| `targeted-reviewer` |' \
+[ "$gate_tbl_rows" -ge 13 ] && has "$gate_tbl" '| `targeted-reviewer` |' \
   && ok "Step 1's table fires targeted-reviewer" \
   || nok "Step 1 table fires targeted-reviewer" "table-rows=$gate_tbl_rows"
+has "$gate_tbl" '| `compliance-reviewer` | **both profiles**' \
+  && has "$gate_tbl" '| `security-reviewer` | **full only**' \
+  && has "$(cat "$SKILL_GATE")" 'Use **standard by default**' \
+  && has "$gate_step3" 'The vulnerability review is missing. Run /forgeward:gate --full ASAP.' \
+  && has "$(cat "$PLUGIN/agents/compliance-reviewer.md")" 'COMPLIANCE VERDICT: PASS' \
+  && ok "standard requires compliance and a visible reminder, full adds security" \
+  || nok "profile routing and final reminder"
 # Derived, never copied: the tests-only exemption bullet must read the same in Step 1d and
 # in the reviewer. Each extraction has a floor so two empty cuts cannot agree.
 exempt() { awk '/^- a tests-only diff adding inert fixtures/ { f = 1; print; next } f && (/^- / || /^\*\*/ || /^$/) { exit } f { print }' "$1" 2>/dev/null | flat; }
@@ -738,7 +750,7 @@ run_hook pretooluse "$codex_pre"
 # Version agreement across every version-bearing manifest. The Codex marketplace has
 # no version field in the current schema and points to the local plugin manifest.
 versions="$(jq -r '.version' "$PLUGIN/package.json" "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.codex-plugin/plugin.json"; jq -r '.plugins[0].version' "$PLUGIN/.claude-plugin/marketplace.json")"
-if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.34.0 ] \
+if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.35.0 ] \
   && [ "$(jq -r '.plugins[0].source.path' "$PLUGIN/.agents/plugins/marketplace.json")" = './' ] \
   && [ "$(jq -r '.plugins[0].name' "$PLUGIN/.agents/plugins/marketplace.json")" = forgeward ]; then
   ok "all four version-bearing manifests agree and Codex marketplace resolves locally"

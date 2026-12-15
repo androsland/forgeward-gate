@@ -1,12 +1,29 @@
 # forgeward gate
 
-> An enforced, read-only review gate that blocks the push until privacy, accessibility,
-> AI-output, SEO, supply-chain, security and code-quality checks pass. It runs on any repo,
-> and hands off to gstack's `/ship` where that is installed.
+Forgeward reviews a diff before you publish it. Both gate profiles allow pushes
+to **any branch**, including the default branch. Each required reviewer must pass.
 
-An **enforced, read-only conformance gate**. Nothing else has to be installed for it to
-work; where [gstack](https://github.com/garrytan/gstack) is present it integrates with it
-rather than duplicating it.
+| Gate command | Required reviews | Marker result |
+|---|---|---|
+| `/forgeward:gate` or `/forgeward:gate --standard` | Compliance and every applicable reviewer except vulnerability discovery | `STANDARD_PASS` |
+| `/forgeward:gate --full` | All standard checks plus the existing vulnerability reviewer | `PASS` |
+
+**Standard leaves the vulnerability review outstanding.** Forgeward reminds you
+at the gate, on recognized ship, push and PR commands in the editor, and on every
+branch update authorized by a standard marker in the installed Git hook.
+Run `/forgeward:gate --full` as soon as possible. A full pass clears the warning
+for the reviewed changes. Unrelated commands stay quiet.
+
+Both profiles use the same per-branch marker. Starting review again withdraws
+the earlier result for that commit. If a full run fails or is incomplete, it
+leaves no new marker. There is no automatic fallback. The independent pre-push
+credential check and existing rules for tags and deletions still apply.
+
+**Upgrading to 0.35.0** requires a fresh gate run. Update the plugin and
+[reinstall the pre-push hook](#turn-on-enforcement-one-command-per-repo) in
+each opted-in repo so the installed Git hook also shows the reminders.
+The schema 6 marker stores the tier in `result`. Both tiers set `passed: true`,
+so integrations that require full coverage must check for `result: "PASS"`.
 
 The same checkout is packaged for **Claude Code and Codex**. Each client selects its own
 manifest and lifecycle-hook file automatically; the skills, reviewer rubrics, scripts, marker,
@@ -69,7 +86,7 @@ This plugin has **four distinct parts**:
   starts on an internal Docker network, after one explicit confirmation. It never fires
   from the gate and never treats a local result as proof about production.
 
-The gate fires only the reviewers a diff's surfaces call for and **blocks the push until
+The gate selects reviewers by profile and changed surface and **blocks the push until
 every fired reviewer returns `VERDICT: PASS`.** That refusal is the part most tooling leaves
 out: automation that reviews and then publishes regardless is not a gate.
 
@@ -85,7 +102,7 @@ might not be installed.*
 
 ## What it adds (and what it deliberately doesn't)
 
-Twelve read-only reviewers, each firing **only** when the diff touches its surface:
+Forgeward has thirteen read-only reviewers. The profile selects the required reviews and the diff determines which other reviewers apply.
 
 | Reviewer | Fires when the diff touches | Why it's here (not redundant with gstack) |
 |----------|------------------------------|-------------------------------------------|
@@ -94,7 +111,8 @@ Twelve read-only reviewers, each firing **only** when the diff touches its surfa
 | `ai-output-reviewer` | an LLM / paid-AI call | gstack covers prompt-injection for *its* browser, not *your* LLM output reliability/cost |
 | `seo-reviewer` | public, indexable pages | no SEO/crawlability/metadata coverage anywhere in gstack |
 | `supply-chain-reviewer` | a dependency manifest | typosquatted/hallucinated packages and copyleft-license conflicts, which gstack's `/cso` does not cover — **plus** CVEs/install-scripts/lockfiles, which it now owns unconditionally rather than deferring |
-| `security-reviewer` | executable code (queries, handlers, auth, file/shell/network I/O, `.sql`) | gstack's `/cso` covers this axis but is **opt-in and manual** — see below |
+| `compliance-reviewer` | every gated diff, both profiles | checks documented requirements and previously identified fixes against the change and its tests |
+| `security-reviewer` | full profile only | gives a separate verdict on the scope of the vulnerability review and its findings |
 | `targeted-reviewer` | money, gate, auth or secret code | ported from gstack's `targeted` specialist, and not a quality reviewer — see below |
 | `maintainability-reviewer` | any code (always-on) | ported from gstack's Review Army — see below |
 | `testing-reviewer` | any code or test (always-on) | ported from gstack's Review Army — see below |
@@ -107,7 +125,7 @@ general security axis to gstack's `/cso`, reasoning that `/cso` already covers O
 CVEs. In practice `/cso` is **opt-in and manual** — on a real PR it simply wasn't run: the gate
 fired only privacy + accessibility, returned PASS, and a **critical SQL-injection-class change
 shipped on a green marker** (a commercial SAST scanner independently flagged 1 critical + 13 high
-on the same diff). `security-reviewer` closes that — it fires automatically in the gate,
+on the same diff). The full profile includes `security-reviewer`,
 diff-scoped, running a bundled framework-aware SAST rulepack plus injection/authz reasoning. It
 does **not** replace a whole-repo audit, and one reviewer won't match a commercial
 SAST engine's recall; for an unskippable floor, `/forgeward:ci-gate` wires real scanners into CI,
@@ -270,7 +288,7 @@ pentest:                                # ignored by the gate; read only by /for
   written either way, so the push hook allows the push regardless.
 - **Enforcement — client-specific fast feedback, and the real lock at `pre-push`:**
   1. Claude Code loads `hooks/hooks.json`. Its `UserPromptExpansion` matcher selects a typed
-     ship command and blocks with exit 2 when the current code lacks a fresh PASS. The matcher
+     ship command and blocks with exit 2 when neither tier is fresh. The matcher
      is `^([A-Za-z0-9_]+-)?ship$`, covering `ship`, `gstack-ship`, and custom prefixes without
      catching `shipment` or `airship`.
   2. Codex loads `hooks/codex-hooks.json` through `.codex-plugin/plugin.json`. Codex ignores
@@ -652,8 +670,12 @@ that scan while preserving marker enforcement. `pre-push-test.sh` always exercis
 a deterministic redacted stand-in and adds live positive/negative controls when the real Gitleaks
 binary is installed.
 
+`test/gate-profiles-test.sh` verifies the two results, repeated reminders,
+multi-branch pushes, full replacement, and rejection of inconsistent or stale
+markers through both hook layers.
+
 `test/gate-test.sh` — the in-editor layer:
-- **Deny when there's no fresh PASS marker** — `git push`, `gh pr create`, and
+- **Deny when neither marker tier is fresh** — `git push`, `gh pr create`, and
   `glab mr create` are all reminded; a typed `/ship` is halted at expansion (exit 2).
 - **A delete-only push is allowed, and only that** — `--delete`, `-d` and `:refspec` forms pass;
   `git push origin :x main` and `git push --tags origin :x` still deny, because both were
@@ -668,7 +690,7 @@ binary is installed.
   to the matcher and several words to bash (it published a branch the text never named).
   Both were found by this branch's own security review and reproduced against a real
   remote, which is why the token test fails closed on constructs nobody has thought of yet.
-- **Allow on a fresh PASS marker**; **version-bump invariance** (a version-field-only bump keeps
+- **Allow on a fresh marker**; **version-bump invariance** (a version-field-only bump keeps
   the marker); **dependency change** and **stale code** force a re-gate.
 - **Non-publish commands are never touched**; **outside a git repo it fails open**.
 - **Worktree honor-cd** — `cd <worktree> && git push` is evaluated in that worktree (gated →
@@ -803,7 +825,8 @@ the floor; it is not a sandbox.
 
 ## Security scope
 
-**What forgeward covers.** The gate's `security-reviewer` fires on any code change and runs a
+**What forgeward covers.** Both profiles check documented requirements and known
+remediation work. Only the full profile includes `security-reviewer`, which runs a
 bundled framework-aware SAST rulepack (e.g. unprepared `$wpdb` queries that generic Semgrep packs
 miss) plus injection/authz reasoning, diff-scoped. `/forgeward:ci-gate` wires **real scanners**
 (Semgrep, PHPCS/WPCS, Trivy, Gitleaks) into CI and can make them a **required, merge-blocking**

@@ -19,11 +19,12 @@ WRITE="$PLUGIN/scripts/forgeward-write-marker.sh"
 # `RUN_ID=` line is taken and whose other output is kept off this helper's stdout. That
 # revoke withdraws the marker of every branch at the commit, so a fixture that wants two
 # branches' markers at ONE commit cannot get them from two calls of this helper.
+# Callers include compliance and security so the full profile writes a PASS.
 write_marker_with() { # write_marker_with <writer> <base-ref> <fired-csv>
   local head run
   head="$(git rev-parse HEAD)"
   run="$("$1" --revoke "$head" | sed -n 's/^RUN_ID=//p')"
-  "$1" "$2" "$3" "$(git rev-parse "$2")" "$head" "$run"
+  "$1" "$2" "$3" "$(git rev-parse "$2")" "$head" "$run" full
 }
 write_marker() { write_marker_with "$WRITE" "$@"; } # write_marker <base-ref> <fired-csv>
 HASH="$PLUGIN/scripts/forgeward-diff-hash.sh"
@@ -716,7 +717,7 @@ git init -q "$_MG"
   echo base > a.txt; git add -A; git commit -qm base; git branch -M main
   git checkout -qb ungated; echo u > u.txt; git add -A; git commit -qm ungated
   git checkout -qb gated main; echo w > w.txt; git add -A; git commit -qm work
-  write_marker main "privacy" ) >/dev/null 2>&1
+  write_marker main "privacy,compliance,security" ) >/dev/null 2>&1
 
 _mg_push() { # _mg_push <path-prefix|empty> <branch> -> hook stdout
   git -C "$_MG" checkout -q "$2"
@@ -875,7 +876,7 @@ else
 fi
 
 # S5: PASS marker written -> publish allowed
-write_marker main "privacy" >/dev/null
+write_marker main "privacy,compliance,security" >/dev/null
 out="$(pretool "$R" "git push -u origin feature")"
 [ -z "$out" ] && ok "PASS marker -> git push ALLOWED" || nok "PASS marker -> git push ALLOWED" "got: $out"
 [ "$(expansion "$R")" = "0" ] && ok "PASS marker -> /ship expansion ALLOWED (exit 0)" || nok "/ship expansion allowed"
@@ -1022,7 +1023,7 @@ out="$(pretool "$TMP" "git push")"   # $TMP is not a git repo
 # R stays on `feature`; worktrees are added without moving R's HEAD. ---
 WT="$TMP/wt"
 git -C "$R" worktree add -q -b wtfeat "$WT" main >/dev/null 2>&1
-( cd "$WT"; printf 'const w = 1;\n' > wt.js; git add -A; git commit -qm "feat: worktree"; write_marker main "privacy" ) >/dev/null
+( cd "$WT"; printf 'const w = 1;\n' > wt.js; git add -A; git commit -qm "feat: worktree"; write_marker main "privacy,compliance,security" ) >/dev/null
 
 # W1: `cd <worktree> && git push` -> honor cd -> the worktree's GATED branch -> ALLOWED
 # (marker written inside the worktree is found via the common git dir).
@@ -1041,7 +1042,7 @@ denies "$(pretool "$R" "cd $WTB && git push")" \
 # W3: single-quoted cd with a spaced path resolves too (gated) -> ALLOWED.
 WTS="$TMP/wt spaced"
 git -C "$R" worktree add -q -b wtspace "$WTS" main >/dev/null 2>&1
-( cd "$WTS"; echo x > s.js; git add -A; git commit -qm "feat: spaced"; write_marker main "privacy" ) >/dev/null
+( cd "$WTS"; echo x > s.js; git add -A; git commit -qm "feat: spaced"; write_marker main "privacy,compliance,security" ) >/dev/null
 out="$(pretool "$R" "cd '$WTS' && git push")"
 [ -z "$out" ] && ok "worktree: single-quoted 'cd <spaced worktree> && git push' (gated) -> ALLOWED" \
   || nok "worktree single-quoted cd allow" "got: $out"
@@ -2845,13 +2846,13 @@ fi
 MARKDIR="$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/forgeward-gate-markers"
 
 # G1: a marker is written for a branch that is about to be deleted.
-( cd "$R" && git checkout -qb gcdead && echo g > gc.txt && git add -A && git commit -qm gc && write_marker main "privacy" ) >/dev/null 2>&1
+( cd "$R" && git checkout -qb gcdead && echo g > gc.txt && git add -A && git commit -qm gc && write_marker main "privacy,compliance,security" ) >/dev/null 2>&1
 [ -f "$MARKDIR/gcdead.json" ] && ok "marker GC: precondition — a marker exists for branch 'gcdead'" \
   || nok "marker GC precondition" "no $MARKDIR/gcdead.json"
 
 # G2: delete the branch, gate again -> the orphaned marker is pruned.
 ( cd "$R" && git checkout -q feature && git branch -D gcdead ) >/dev/null 2>&1
-( cd "$R" && write_marker main "privacy" ) >/dev/null 2>&1
+( cd "$R" && write_marker main "privacy,compliance,security" ) >/dev/null 2>&1
 [ ! -f "$MARKDIR/gcdead.json" ] && ok "marker GC: a marker whose branch no longer exists is pruned on the next write" \
   || nok "marker GC prunes orphan" "$MARKDIR/gcdead.json still present"
 
@@ -3105,7 +3106,7 @@ rm -f "$VD/.git/objects/${v11_blob:0:2}/${v11_blob:2}"
 v11_out="$(cd "$VD" && "$HASH" main "$VDH" 2>"$TMP/v11.err")"; v11_rc=$?
 v11_err="$(cat "$TMP/v11.err")"
 v11_run="$(cd "$VD" && "$WRITE" --revoke "$VDH" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-v11_wout="$(cd "$VD" && "$WRITE" main privacy "$VDB" "$VDH" "$v11_run" 2>&1)"; v11_wrc=$?
+v11_wout="$(cd "$VD" && "$WRITE" main privacy,compliance,security "$VDB" "$VDH" "$v11_run" full 2>&1)"; v11_wrc=$?
 ( cd "$VD" && echo new > new.txt && git add new.txt && git commit -qm "unreviewed" ) >/dev/null 2>&1
 v11_z="$(git -C "$VD" rev-parse HEAD)"
 v11_push="$(cd "$VD" && printf 'refs/heads/vfeat %s refs/heads/vfeat %s\n' "$v11_z" 0000000000000000000000000000000000000000 \
@@ -3150,7 +3151,7 @@ v14_sub="$(cd "$VS/sub" && "$HASH" main 2>/dev/null)"
 # there), then a commit changes a file OUTSIDE sub/. e9ab0e0 compared two hashes of sub/
 # alone and allowed the push; leg 1 (the reviewed commit itself) is the positive control.
 v15_run="$(cd "$VS/sub" && "$WRITE" --revoke "$VSH" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-( cd "$VS/sub" && "$WRITE" main privacy "$VSB" "$VSH" "$v15_run" ) >/dev/null 2>&1
+( cd "$VS/sub" && "$WRITE" main privacy,compliance,security "$VSB" "$VSH" "$v15_run" full ) >/dev/null 2>&1
 v15_1="$(pretool "$VS/sub" "git push origin HEAD")"
 ( cd "$VS" && echo outside >> out.txt && git commit -qam 'change outside sub' ) >/dev/null 2>&1
 v15_2="$(pretool "$VS/sub" "git push origin HEAD")"
@@ -3264,7 +3265,7 @@ VE="$TMP/vextrepo"; mkrepo "$VE"
    && git checkout -qb ve && printf '\000\001\003bin' > bin.dat && git commit -qam feat ) >/dev/null 2>&1
 VEB="$(git -C "$VE" rev-parse main)"; VEH="$(git -C "$VE" rev-parse HEAD)"
 v18_run="$(cd "$VE" && "$WRITE" --revoke "$VEH" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-( cd "$VE" && "$WRITE" main privacy "$VEB" "$VEH" "$v18_run" ) >/dev/null 2>&1
+( cd "$VE" && "$WRITE" main privacy,compliance,security "$VEB" "$VEH" "$v18_run" full ) >/dev/null 2>&1
 v18_push() { # v18_push <sha>: the real enforcer on a push of ve at <sha>
   ( cd "$VE" && printf 'refs/heads/ve %s refs/heads/ve %s\n' "$1" 0000000000000000000000000000000000000000 \
     | FORGEWARD_SECRET_SCAN=skip "$PLUGIN/scripts/forgeward-pre-push.sh" origin /nonexistent.git 2>&1 )
@@ -3306,7 +3307,7 @@ PY
    && git commit -qam x1 ) >/dev/null 2>&1
 VBB="$(git -C "$VB" rev-parse main)"; VBH="$(git -C "$VB" rev-parse HEAD)"
 v19_run="$(cd "$VB" && "$WRITE" --revoke "$VBH" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-( cd "$VB" && "$WRITE" main privacy "$VBB" "$VBH" "$v19_run" ) >/dev/null 2>&1
+( cd "$VB" && "$WRITE" main privacy,compliance,security "$VBB" "$VBH" "$v19_run" full ) >/dev/null 2>&1
 v19_push() { # v19_push <sha>: the real enforcer on a push of vb at <sha>
   ( cd "$VB" && printf 'refs/heads/vb %s refs/heads/vb %s\n' "$1" 0000000000000000000000000000000000000000 \
     | FORGEWARD_SECRET_SCAN=skip "$PLUGIN/scripts/forgeward-pre-push.sh" origin /nonexistent.git 2>&1 )
@@ -3712,11 +3713,11 @@ E9J="$(envprobe "$EMPTY_CFG")"
 EM="$TMP/envmarker"; mkrepo "$EM"
 ( cd "$EM" && echo a > a.txt && git add -A && git commit -qm base && git branch -M master \
    && echo b > b.txt && git add -A && git commit -qm work && git checkout -q -b feat \
-   && write_marker_with "$PLUGIN/scripts/forgeward-write-marker.sh" master "security" ) >/dev/null 2>&1
+   && write_marker_with "$PLUGIN/scripts/forgeward-write-marker.sh" master "security,compliance" ) >/dev/null 2>&1
 EMJ="$(cd "$EM" && git rev-parse --path-format=absolute --git-common-dir)/forgeward-gate-markers/feat.json"
 [ -f "$EMJ" ] \
-  && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["schema"]==5 and isinstance(d["environment"],dict) and "gstack_ship" in d["environment"] and "gstack_cso" in d["environment"] and "seo_posture" in d["environment"] else 1)' "$EMJ" \
-  && ok "env: the pass marker is schema 5 and carries a readable environment object" \
+  && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["schema"]==6 and d["result"]=="PASS" and isinstance(d["environment"],dict) and "gstack_ship" in d["environment"] and "gstack_cso" in d["environment"] and "seo_posture" in d["environment"] else 1)' "$EMJ" \
+  && ok "env: the schema-6 marker records PASS and carries a readable environment object" \
   || nok "env E10" "marker '$EMJ'"
 
 # E11: the probe must never cost a PASS. If it is missing or broken, the marker is still
@@ -3729,7 +3730,7 @@ printf '#!/usr/bin/env bash\necho "NOT JSON {oops"\nexit 3\n' > "$FAKE_PLUGIN/fo
 chmod +x "$FAKE_PLUGIN"/*.sh
 ( cd "$EB" && echo a > a.txt && git add -A && git commit -qm base && git branch -M master \
    && echo b > b.txt && git add -A && git commit -qm work && git checkout -q -b feat \
-   && write_marker_with "$FAKE_PLUGIN/forgeward-write-marker.sh" master "security" ) >/dev/null 2>&1
+   && write_marker_with "$FAKE_PLUGIN/forgeward-write-marker.sh" master "security,compliance" ) >/dev/null 2>&1
 EBJ="$(cd "$EB" && git rev-parse --path-format=absolute --git-common-dir)/forgeward-gate-markers/feat.json"
 [ -f "$EBJ" ] \
   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["passed"] is True and d["environment"]=={"probe":"unavailable"} else 1)' "$EBJ" \
@@ -3827,7 +3828,7 @@ fakeprobe() { # fakeprobe <name> <line-it-prints> -> path to the resulting marke
   mkrepo "$r"
   ( cd "$r" && echo a > a.txt && git add -A && git commit -qm base && git branch -M master \
      && echo b > b.txt && git add -A && git commit -qm work && git checkout -q -b feat \
-     && write_marker_with "$d/forgeward-write-marker.sh" master "security" ) >/dev/null 2>&1
+     && write_marker_with "$d/forgeward-write-marker.sh" master "security,compliance" ) >/dev/null 2>&1
   printf '%s/forgeward-gate-markers/feat.json' \
     "$(cd "$r" && git rev-parse --path-format=absolute --git-common-dir)"
 }
@@ -4201,7 +4202,7 @@ mkdir -p "$E37R/.forgeward"
 printf '%s\n' 'standalone:' '  substitues:' '    - quality' > "$E37R/.forgeward/config.yml"
 ( cd "$E37R" && echo a > a.txt && git add -A && git commit -qm base && git branch -M master \
    && git checkout -q -b feat && echo b > b.txt && git add -A && git commit -qm work \
-   && CLAUDE_CONFIG_DIR="$EMPTY_CFG" write_marker_with "$PLUGIN/scripts/forgeward-write-marker.sh" master "security" \
+   && CLAUDE_CONFIG_DIR="$EMPTY_CFG" write_marker_with "$PLUGIN/scripts/forgeward-write-marker.sh" master "security,compliance" \
 ) >/dev/null 2>&1
 E37J="$(cd "$E37R" && git rev-parse --path-format=absolute --git-common-dir)/forgeward-gate-markers/feat.json"
 [ -f "$E37J" ] \
@@ -5691,7 +5692,7 @@ else
 fi
 
 # =============================================================================
-# K1..K41 — a PASS certifies the commits the reviewers were given, and only the latest
+# K1..K42 — a PASS certifies the commits the reviewers were given, and only the latest
 # gate run on that commit may write it (0.31.0). K33b, K39 and K41 pin the run id's marker
 # field, that no write deletes a run file, and the run file's mode; F1-F12 below pin what
 # the hooks do with them.
@@ -5723,9 +5724,9 @@ fi
 # --revoke) through the same fixture steps and watching the bug reproduce. K34 is a
 # WRONG-FIX control; K35-K38 pin the new contract and have no pre-fix form. The guard
 # each of K28-K38 names was also disabled in a scratch copy of the writer, and that
-# assertion went red -- with one measured exception: relaxing the arity to accept four
-# arguments alone leaves K35 green, because the empty-argument check refuses a missing
-# run id with the same usage line; K35 reddens only when both are disabled.
+# assertion went red -- with one measured exception at the time: relaxing the arity to
+# accept four arguments left K35 green because the empty-argument check still refused
+# a missing run id with the same usage line.
 #
 # What the pre-landing review changed in the older assertions, which keep their numbers:
 # every write now needs a run id minted by `--revoke` of the reviewed head (`krun`), and
@@ -5743,7 +5744,7 @@ KCOMMON="$(git -C "$KR" rev-parse --path-format=absolute --git-common-dir)"
 KMARK="$KCOMMON/forgeward-gate-markers/kfeat.json"
 kw() { kout="$(cd "$KR" && "$WRITE" "$@" 2>&1)"; kst=$?; }
 kfield() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$KMARK" "$1" 2>/dev/null; }
-KUSAGE='usage: forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id>'
+KUSAGE='usage: forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full>'
 # krun <commit>: mint a gate run for <commit> the way Step 2 does, into KRUN. It is a real
 # revoke, so it also withdraws every marker at that commit.
 krun() { KRUN="$(cd "$KR" && "$WRITE" --revoke "$1" 2>/dev/null | sed -n 's/^RUN_ID=//p')"; }
@@ -5756,23 +5757,23 @@ knorun() { case $'\n'"$kout" in *$'\n'RUN_ID=*) return 1 ;; esac; return 0; }
 krun "$KH"
 
 # K1-K5: the reviewed commits are REQUIRED, and anything that is not one is a usage error.
-kw main privacy
+kw main privacy,compliance,security
 [ "$kst" -eq 64 ] && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
   && ok "K1: the writer refuses the old two-argument call with exit 64 and its usage line" \
   || nok "K1: two-argument call" "st=$kst out=$kout"
-kw main privacy "" "$KH" "$KRUN"
+kw main privacy,compliance,security "" "$KH" "$KRUN" full
 [ "$kst" -eq 64 ] && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
   && ok "K2: an empty reviewed-base is a usage error, not a silent default" \
   || nok "K2: empty reviewed-base" "st=$kst out=$kout"
-kw main privacy "$KB"
+kw main privacy,compliance,security "$KB"
 [ "$kst" -eq 64 ] && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
   && ok "K3: a missing reviewed-head is a usage error" \
   || nok "K3: missing reviewed-head" "st=$kst out=$kout"
-kw main privacy "$KB" "$(git -C "$KR" rev-parse 'HEAD^{tree}')" "$KRUN"
+kw main privacy,compliance,security "$KB" "$(git -C "$KR" rev-parse 'HEAD^{tree}')" "$KRUN" full
 [ "$kst" -eq 64 ] && case "$kout" in *"reviewed head"*"is not a commit"*) true ;; *) false ;; esac \
   && ok "K4: a tree object as reviewed-head is refused as not a commit" \
   || nok "K4: non-commit reviewed-head" "st=$kst out=$kout"
-kw main privacy "--output=x" "$KH" "$KRUN"
+kw main privacy,compliance,security "--output=x" "$KH" "$KRUN" full
 [ "$kst" -eq 64 ] && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
   && ok "K5: a dash-led reviewed argument is refused before git can read it as an option" \
   || nok "K5: dash-led argument" "st=$kst out=$kout"
@@ -5782,7 +5783,7 @@ kw main privacy "--output=x" "$KH" "$KRUN"
 # accepted here until the final review of 0.31.0; K16 now pins that they are refused.)
 rm -f "$KMARK"
 krun "$KH"
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 K6HASH="$(cd "$KR" && "$HASH" main "$KH")"
 [ "$kst" -eq 0 ] && [ -f "$KMARK" ] && [ "$(kfield reviewed_head)" = "$KH" ] \
   && [ -n "$K6HASH" ] && [ "$(kfield diff_hash)" = "$K6HASH" ] \
@@ -5793,9 +5794,9 @@ K6HASH="$(cd "$KR" && "$HASH" main "$KH")"
 ( cd "$KR" && echo c > c.js && git add -A && git commit -qm more ) >/dev/null 2>&1
 K7NEW="$(git -C "$KR" rev-parse HEAD)"
 rm -f "$KMARK"
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 [ "$kst" -eq 1 ] && [ ! -e "$KMARK" ] \
-  && case "$kout" in *"HEAD moved during the gate run (${KH:0:12} -> ${K7NEW:0:12}); nothing reviewed ${K7NEW:0:12}"*) true ;; *) false ;; esac \
+  && case "$kout" in *"HEAD moved during the gate run (${KH:0:12} -> ${K7NEW:0:12}); nothing reviewed ${K7NEW:0:12}. Re-run /forgeward:gate --full."*) true ;; *) false ;; esac \
   && ok "K7: a commit made after Step 0 froze the subject writes no marker and says HEAD moved" \
   || nok "K7: moved HEAD" "st=$kst out=$kout"
 KH="$K7NEW"
@@ -5803,9 +5804,9 @@ KH="$K7NEW"
 # K8 (PRE-FIX control): the base moves in a way that CHANGES the reviewed diff.
 git -C "$KR" branch -f main "$KH" >/dev/null 2>&1
 krun "$KH"
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 [ "$kst" -eq 1 ] && [ ! -e "$KMARK" ] \
-  && case "$kout" in *"the base 'main' moved during the gate run in a way that changes the reviewed diff"*) true ;; *) false ;; esac \
+  && case "$kout" in *"the base 'main' moved during the gate run in a way that changes the reviewed diff"*"Re-run /forgeward:gate --full."*) true ;; *) false ;; esac \
   && ok "K8: a base move that changes the merge base writes no marker and says the base moved" \
   || nok "K8: moved base" "st=$kst out=$kout"
 git -C "$KR" branch -f main "$KB" >/dev/null 2>&1
@@ -5814,7 +5815,7 @@ git -C "$KR" branch -f main "$KB" >/dev/null 2>&1
 # so the diff -- unchanged, and must still write.
 ( cd "$KR" && git checkout -q main && echo m > m.txt && git add -A && git commit -qm upstream \
    && git checkout -q kfeat ) >/dev/null 2>&1
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 [ "$kst" -eq 0 ] && [ -f "$KMARK" ] \
   && ok "K9: a base that only advanced (merge base unchanged) still writes the marker" \
   || nok "K9: fetch-style advance refused" "st=$kst out=$kout"
@@ -5841,7 +5842,7 @@ if [ "$(id -u)" -eq 0 ]; then
   ok "K12: # SKIP running as root -- a read-only directory does not stop root"
 else
   krun "$KH"
-  kw main privacy "$KB" "$KH" "$KRUN"
+  kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
   chmod a-w "$(dirname "$KMARK")"
   kw --revoke "$KH"
   chmod u+w "$(dirname "$KMARK")"
@@ -5872,7 +5873,7 @@ krun "$KH"
 
 # K14 (PRE-FIX control): `HEAD` as the reviewed head made the moved-HEAD check compare
 # HEAD with itself; 283c205 wrote a marker for it.
-kw main privacy "$KB" HEAD "$KRUN"
+kw main privacy,compliance,security "$KB" HEAD "$KRUN" full
 kfullid "reviewed head" HEAD \
   && ok "K14: HEAD as the reviewed head is refused with exit 64, naming the arg" \
   || nok "K14: symbolic reviewed head" "st=$kst out=$kout"
@@ -5880,7 +5881,7 @@ rm -f "$KMARK"
 
 # K15 (PRE-FIX control): a branch as the reviewed base made the base comparison read
 # one live ref twice; 283c205 wrote a marker for it.
-kw main privacy main "$KH" "$KRUN"
+kw main privacy,compliance,security main "$KH" "$KRUN" full
 kfullid "reviewed base" main \
   && ok "K15: a branch name as the reviewed base is refused with exit 64, naming the arg" \
   || nok "K15: symbolic reviewed base" "st=$kst out=$kout"
@@ -5888,7 +5889,7 @@ rm -f "$KMARK"
 
 # K16 (PRE-FIX control): a short hex of a real commit. git resolves a short hex that
 # collides with a branch name to the BRANCH, so length is part of the contract.
-kw main privacy "$KB" "${KH:0:7}" "$KRUN"
+kw main privacy,compliance,security "$KB" "${KH:0:7}" "$KRUN" full
 kfullid "reviewed head" "${KH:0:7}" \
   && ok "K16: a 7-character hex of a real commit is refused with exit 64, naming the arg" \
   || nok "K16: short reviewed head" "st=$kst out=$kout"
@@ -5897,7 +5898,7 @@ rm -f "$KMARK"
 # K17 (PRE-FIX control): uppercase hex of a real commit -- git accepts it, the contract
 # (the exact id Step 0 printed) does not.
 K17UP="$(printf '%s' "$KH" | tr 'a-f' 'A-F')"
-kw main privacy "$KB" "$K17UP" "$KRUN"
+kw main privacy,compliance,security "$KB" "$K17UP" "$KRUN" full
 kfullid "reviewed head" "$K17UP" \
   && ok "K17: an uppercase full id is refused with exit 64, naming the arg" \
   || nok "K17: uppercase reviewed head" "st=$kst out=$kout"
@@ -5906,14 +5907,14 @@ rm -f "$KMARK"
 # K18 (WRONG-FIX control): green against 283c205 by construction. <base-ref> is a ref
 # name and stays outside the full-id check, but it keeps its dash-led refusal -- the
 # plausible wrong fix moves the dash check onto the reviewed args only.
-kw --output=x privacy "$KB" "$KH" "$KRUN"
+kw --output=x privacy,compliance,security "$KB" "$KH" "$KRUN" full
 [ "$kst" -eq 64 ] && [ ! -e "$KMARK" ] && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
   && ok "K18: a dash-led base ref is refused with exit 64 and the usage line" \
   || nok "K18: dash-led base ref" "st=$kst out=$kout"
 
 # K19 (PIN of a guard that predates this review; green against 283c205 by construction,
 # its mutation is what gives it an opinion): a base ref that resolves to nothing.
-kw no-such-ref privacy "$KB" "$KH" "$KRUN"
+kw no-such-ref privacy,compliance,security "$KB" "$KH" "$KRUN" full
 [ "$kst" -eq 1 ] && [ ! -e "$KMARK" ] \
   && case "$kout" in *"base ref 'no-such-ref' does not resolve to a commit; nothing was written"*) true ;; *) false ;; esac \
   && ok "K19: a base ref that resolves to nothing writes no marker and says so" \
@@ -5927,14 +5928,14 @@ kw no-such-ref privacy "$KB" "$KH" "$KRUN"
 KO1="$(git -C "$KR" rev-parse korph~1)"; KO2="$(git -C "$KR" rev-parse korph)"
 KOMARK="$(dirname "$KMARK")/korph.json"
 # K20 (PRE-FIX control): 283c205 wrote a marker for the unrelated reviewed pair.
-kw main privacy "$KB" "$KO2" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KO2" "$KRUN" full
 [ "$kst" -eq 1 ] && [ ! -e "$KOMARK" ] \
   && case "$kout" in *"the reviewed base ${KB:0:12} and the reviewed head ${KO2:0:12} share no merge base, so the reviewed diff cannot be hashed; nothing was written"*) true ;; *) false ;; esac \
   && ok "K20: a reviewed pair with no merge base writes no marker and says why" \
   || nok "K20: unrelated reviewed pair" "st=$kst out=$kout"
 # K21 (PRE-FIX control, on the message): the reviewed pair is related but the base ref is
 # not. 283c205 refused with the misleading "base moved" message.
-kw main privacy "$KO1" "$KO2" "$KRUN"
+kw main privacy,compliance,security "$KO1" "$KO2" "$KRUN" full
 [ "$kst" -eq 1 ] && [ ! -e "$KOMARK" ] \
   && case "$kout" in *"the base 'main' and the reviewed head ${KO2:0:12} share no merge base, so the reviewed diff cannot be hashed; nothing was written"*) true ;; *) false ;; esac \
   && ok "K21: a base ref with no merge base with the reviewed head writes no marker and says why" \
@@ -5947,7 +5948,7 @@ KMDIR="$(dirname "$KMARK")"
 git -C "$KR" branch -f ksib "$KH" >/dev/null 2>&1
 git -C "$KR" branch -f kother "$KB" >/dev/null 2>&1
 krun "$KH"
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 cp "$KMARK" "$KMDIR/ksib.json"; cp "$KMARK" "$KMDIR/kother.json"
 kw --revoke "$KH"
 # K22 (PRE-FIX control): 283c205 removed only the current branch's marker.
@@ -5988,7 +5989,7 @@ kw --revoke "$KH"
 # markers of the branches at that commit AND the literal 'HEAD' key the writer uses
 # there; 283c205 looked only for the literal 'HEAD' marker.
 krun "$KH"
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 git -C "$KR" checkout -q --detach >/dev/null 2>&1
 cp "$KMARK" "$KMDIR/HEAD.json"
 kw --revoke "$KH"
@@ -6018,10 +6019,10 @@ kout="$(cd "$KUNB" && "$WRITE" --revoke "$KUC" 2>&1)"; kst=$?
 
 # K28..K37 -- the pre-landing review of 0.31.0. PRE-FIX controls are measured against
 # `git show 72e9c2e:scripts/forgeward-write-marker.sh` run under its own contract.
-KSUPER="a later gate run on ${KH:0:12} superseded this one (or no run is recorded for that commit); nothing was written. Re-run /forgeward:gate."
+KSUPER="a later gate run on ${KH:0:12} superseded this one (or no run is recorded for that commit); nothing was written. Re-run /forgeward:gate --full."
 # After the write the refusal says what is true then: the marker, if still on disk, names
 # a run that is no longer current, so no hook accepts it.
-KSUPERW="a later gate run on ${KH:0:12} superseded this one (or no run is recorded for that commit); nothing it wrote can authorize a push. Re-run /forgeward:gate."
+KSUPERW="a later gate run on ${KH:0:12} superseded this one (or no run is recorded for that commit); nothing it wrote can authorize a push. Re-run /forgeward:gate --full."
 K28N="$(printf 'a%.0s' $(seq 64))"
 K28MSG='rather than to itself; pass the full commit id Step 0 printed.'
 
@@ -6033,8 +6034,8 @@ git -C "$KR" branch -f "$K28N" "$KH" >/dev/null 2>&1
 git -C "$KR" -c tag.gpgsign=false tag -a -m k28 k28tag "$KH" >/dev/null 2>&1
 K28T="$(git -C "$KR" rev-parse k28tag)"
 rm -f "$KMARK"; krun "$KH"
-kw main privacy "$KB" "$K28N" "$KRUN"; k28n_st=$kst; k28n_out=$kout; k28n_mark=0; [ -e "$KMARK" ] && k28n_mark=1
-kw main privacy "$KB" "$K28T" "$KRUN"
+kw main privacy,compliance,security "$KB" "$K28N" "$KRUN" full; k28n_st=$kst; k28n_out=$kout; k28n_mark=0; [ -e "$KMARK" ] && k28n_mark=1
+kw main privacy,compliance,security "$KB" "$K28T" "$KRUN" full
 git -C "$KR" tag -d k28tag >/dev/null 2>&1
 [ "$k28n_st" -eq 64 ] && [ "$k28n_mark" = 0 ] && [ "$kst" -eq 64 ] && [ ! -e "$KMARK" ] \
   && [ "${#K28T}" -eq 40 ] && [ "$K28T" != "$KH" ] \
@@ -6049,7 +6050,7 @@ git -C "$KR" tag -d k28tag >/dev/null 2>&1
 # accepts through the destination-name lookup -- and exited 0. The sibling `ksib`, at the
 # same commit but not checked out, is reachable only through the enumeration's canonical
 # spelling, so it pins that half; K30 pins the current branch's.
-krun "$KH"; kw main privacy "$KB" "$KH" "$KRUN"; k29_written=$kst
+krun "$KH"; kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full; k29_written=$kst
 cp "$KMARK" "$KMDIR/ksib.json"
 git -C "$KR" tag kfeat "$KH" >/dev/null 2>&1; git -C "$KR" tag ksib "$KH" >/dev/null 2>&1
 kw --revoke "$KH"
@@ -6068,7 +6069,7 @@ rm -f "$KMDIR/ksib.json"
 # the enumeration gone the current branch's CANONICAL spelling is the only path left to
 # `kfeat.json` -- this is where that spelling is pinned.
 KBROKEN="$KCOMMON/refs/heads/kbroken"
-krun "$KH"; kw main privacy "$KB" "$KH" "$KRUN"; k30_written=$kst
+krun "$KH"; kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full; k30_written=$kst
 git -C "$KR" tag kfeat "$KH" >/dev/null 2>&1
 printf '%s\n' 1234567890123456789012345678901234567890 > "$KBROKEN"
 kw --revoke "$KH"
@@ -6084,7 +6085,7 @@ git -C "$KR" tag -d kfeat >/dev/null 2>&1
 # followed live HEAD: it withdrew the checked-out branch's marker and left the reviewed
 # commit's. The WRONG-FIX half -- the checked-out branch, at ANOTHER commit, keeps its
 # marker -- pins that the frozen commit is not merely ADDED to what live HEAD selects.
-krun "$KH"; kw main privacy "$KB" "$KH" "$KRUN"; k31_written=$kst
+krun "$KH"; kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full; k31_written=$kst
 cp "$KMARK" "$KMDIR/kother.json"
 git -C "$KR" checkout -q kother >/dev/null 2>&1
 k31_head="$(git -C "$KR" rev-parse HEAD)"
@@ -6109,9 +6110,9 @@ rm -f "$KMDIR/kother.json"
 rm -f "$KMARK"
 krun "$KH"; K32A="$KRUN"
 krun "$KH"; K32B="$KRUN"
-kw main privacy "$KB" "$KH" "$K32A"; k32a_st=$kst; k32a_out=$kout; k32a_mark=0; [ -e "$KMARK" ] && k32a_mark=1
-kw main privacy "$KB" "$KH" "$K32B"; k32b_st=$kst; k32b_out=$kout
-kw main privacy "$KB" "$KH" "$K32A"
+kw main privacy,compliance,security "$KB" "$KH" "$K32A" full; k32a_st=$kst; k32a_out=$kout; k32a_mark=0; [ -e "$KMARK" ] && k32a_mark=1
+kw main privacy,compliance,security "$KB" "$KH" "$K32B" full; k32b_st=$kst; k32b_out=$kout
+kw main privacy,compliance,security "$KB" "$KH" "$K32A" full
 khex "$K32A" && khex "$K32B" && [ "$K32A" != "$K32B" ] \
   && [ "$k32a_st" -eq 1 ] && [ "$k32a_mark" = 0 ] \
   && case "$k32a_out" in *"forgeward: $KSUPER"*) true ;; *) false ;; esac \
@@ -6137,7 +6138,7 @@ cat "$(dirname "$0")/env.line"
 K33EOF
 chmod +x "$K33P"/*.sh
 rm -f "$KMARK"; krun "$KH"; K33RUN="$KRUN"
-kout="$(cd "$KR" && "$K33P/forgeward-write-marker.sh" main privacy "$KB" "$KH" "$K33RUN" 2>&1)"; kst=$?
+kout="$(cd "$KR" && "$K33P/forgeward-write-marker.sh" main privacy,compliance,security "$KB" "$KH" "$K33RUN" full 2>&1)"; kst=$?
 K33NOW="$(cat "$KCOMMON/forgeward-gate-runs/$KH" 2>/dev/null)"
 [ -n "$E1J" ] && khex "$K33RUN" && khex "$K33NOW" && [ "$K33NOW" != "$K33RUN" ] \
   && [ "$kst" -eq 1 ] && [ ! -e "$KMARK" ] \
@@ -6150,7 +6151,7 @@ K33NOW="$(cat "$KCOMMON/forgeward-gate-runs/$KH" 2>/dev/null)"
 # run file -- would refuse this write.
 rm -f "$KMARK"; krun "$KH"; K34RUN="$KRUN"
 kw --revoke "$KB"; k34_rv=$kst
-kw main privacy "$KB" "$KH" "$K34RUN"
+kw main privacy,compliance,security "$KB" "$KH" "$K34RUN" full
 [ "$k34_rv" -eq 0 ] && [ "$kst" -eq 0 ] && [ -f "$KMARK" ] \
   && ok "K34: a revoke of a different commit does not supersede a run; its write still succeeds" \
   || nok "K34: a revoke elsewhere superseded the run" "revoke=$k34_rv st=$kst out=$kout"
@@ -6158,15 +6159,19 @@ kw main privacy "$KB" "$KH" "$K34RUN"
 # K35 (contract pin): the run id is required; the four-argument form this branch used
 # before the pre-landing review is a usage error.
 rm -f "$KMARK"; krun "$KH"
-kw main privacy "$KB" "$KH"
-[ "$kst" -eq 64 ] && [ ! -e "$KMARK" ] && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
+kw main privacy,compliance,security "$KB" "$KH"; k35_missing_st=$kst; k35_missing_out=$kout
+k35_missing_mark=0; [ -e "$KMARK" ] && k35_missing_mark=1
+kw main privacy,compliance,security "$KB" "$KH" "" full
+[ "$k35_missing_st" -eq 64 ] && [ "$k35_missing_mark" -eq 0 ] && [ "$kst" -eq 64 ] && [ ! -e "$KMARK" ] \
+  && case "$k35_missing_out" in *"$KUSAGE"*) true ;; *) false ;; esac \
+  && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac \
   && ok "K35: a write without the run id is a usage error and writes nothing" \
-  || nok "K35: write without run id" "st=$kst out=$kout"
+  || nok "K35: write without run id" "missing=$k35_missing_st:$k35_missing_mark:$k35_missing_out empty=$kst:$kout"
 
 # K36 (contract pin): a run id must be the id itself. Pasting the whole `RUN_ID=<id>` line
 # is refused with exit 64 naming where the id comes from -- not as "superseded", which
 # would send the user to re-run a gate that was in fact current.
-kw main privacy "$KB" "$KH" "RUN_ID=$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "RUN_ID=$KRUN" full
 [ "$kst" -eq 64 ] && [ ! -e "$KMARK" ] \
   && case "$kout" in *"forgeward: run id 'RUN_ID=$KRUN' must be the id from the RUN_ID=<id> line Step 2's --revoke printed"*) true ;; *) false ;; esac \
   && ok "K36: a malformed run id is refused with exit 64, naming the RUN_ID line it must come from" \
@@ -6187,7 +6192,7 @@ git -C "$KR" branch -D "$K28N" >/dev/null 2>&1
 # run's write could still land. A directory at the run-file path is the root-proof way to
 # make the record fail (`mv` would move the new file INTO it and report success). The
 # revoke still withdraws, exits 1, says why, and prints no RUN_ID line.
-krun "$KH"; kw main privacy "$KB" "$KH" "$KRUN"; k38_written=$kst
+krun "$KH"; kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full; k38_written=$kst
 rm -f "$KCOMMON/forgeward-gate-runs/$KH"; mkdir "$KCOMMON/forgeward-gate-runs/$KH"
 kw --revoke "$KH"
 rmdir "$KCOMMON/forgeward-gate-runs/$KH" 2>/dev/null
@@ -6223,14 +6228,14 @@ cat > "$K33BIN/cat" <<K33BEOF
 #!/usr/bin/env bash
 if [ ! -e "$K33BIN/fired" ] && [ -s "$K33BIN/newer" ] && [ "\${1:-}" = "$KMARK" ]; then
   : > "$K33BIN/fired"
-  "$WRITE" main privacy "$KB" "$KH" "\$("$K33CAT" "$K33BIN/newer")" >/dev/null 2>&1 \
+  "$WRITE" main privacy,compliance,security "$KB" "$KH" "\$("$K33CAT" "$K33BIN/newer")" full >/dev/null 2>&1 \
     || : > "$K33BIN/newer-refused"
 fi
 exec "$K33CAT" "\$@"
 K33BEOF
 chmod +x "$K33BIN/cat" "$K33BIN/scripts/forgeward-detect-environment.sh"
 rm -f "$KMARK"; krun "$KH"; K33BRUN="$KRUN"
-kout="$(cd "$KR" && PATH="$K33BIN:$PATH" "$K33BIN/scripts/forgeward-write-marker.sh" main privacy "$KB" "$KH" "$K33BRUN" 2>&1)"; kst=$?
+kout="$(cd "$KR" && PATH="$K33BIN:$PATH" "$K33BIN/scripts/forgeward-write-marker.sh" main privacy,compliance,security "$KB" "$KH" "$K33BRUN" full 2>&1)"; kst=$?
 K33BNEW="$("$K33CAT" "$K33BIN/newer" 2>/dev/null)"
 khex "$K33BRUN" && khex "$K33BNEW" && [ "$K33BNEW" != "$K33BRUN" ] \
   && [ "$kst" -eq 1 ] && [ -f "$KMARK" ] && [ "$(kfield run_id)" = "$K33BNEW" ] \
@@ -6256,7 +6261,7 @@ cp "$K39OLD" "$TMP/k39.copy"
 rm -f "$KMARK"; krun "$KH"
 k39_count() { find "$KCOMMON/forgeward-gate-runs" -type f | wc -l | tr -d ' '; }
 k39_before="$(k39_count)"
-kw main privacy "$KB" "$KH" "$KRUN"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 k39_after="$(k39_count)"
 [ "$k39_before" -ge 2 ] && [ "$kst" -eq 0 ] && [ -f "$KMARK" ] \
   && [ -f "$K39OLD" ] && cmp -s "$K39OLD" "$TMP/k39.copy" && [ "$k39_after" -ge "$k39_before" ] \
@@ -6268,9 +6273,9 @@ rm -f "$K39OLD"
 # branch at ANOTHER commit byte-identical. Neither the write nor its GC may touch a live
 # branch's marker.
 git -C "$KR" branch -f kother "$KB" >/dev/null 2>&1
-printf '{"schema":5,"passed":true,"branch":"kother"}\n' > "$KMDIR/kother.json"
+printf '{"schema":6,"result":"PASS","passed":true,"branch":"kother"}\n' > "$KMDIR/kother.json"
 cp "$KMDIR/kother.json" "$TMP/k40.copy"
-rm -f "$KMARK"; krun "$KH"; kw main privacy "$KB" "$KH" "$KRUN"
+rm -f "$KMARK"; krun "$KH"; kw main privacy,compliance,security "$KB" "$KH" "$KRUN" full
 [ "$kst" -eq 0 ] && [ -f "$KMARK" ] && [ -f "$KMDIR/kother.json" ] && cmp -s "$KMDIR/kother.json" "$TMP/k40.copy" \
   && ok "K40: a marker write leaves a sibling branch's marker at another commit byte-identical" \
   || nok "K40: a marker write changed a sibling branch's marker" "st=$kst out=$kout"
@@ -6286,13 +6291,23 @@ k41() { # k41 <umask>: a gate run (revoke, then write) under <umask>; prints "<r
   local run
   rm -f "$KMARK" "$KCOMMON/forgeward-gate-runs/$KH"
   run="$(cd "$KR" && umask "$1" && "$WRITE" --revoke "$KH" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-  ( cd "$KR" && umask "$1" && "$WRITE" main privacy "$KB" "$KH" "$run" ) >/dev/null 2>&1 || return 1
+  ( cd "$KR" && umask "$1" && "$WRITE" main privacy,compliance,security "$KB" "$KH" "$run" full ) >/dev/null 2>&1 || return 1
   printf '%s %s\n' "$(kmode "$KCOMMON/forgeward-gate-runs/$KH")" "$(kmode "$KMARK")"
 }
 k41_022="$(k41 022)"; k41_077="$(k41 077)"
 [ "$k41_022" = "0644 0644" ] && [ "$k41_077" = "0600 0600" ] \
   && ok "K41: a run file's mode equals its marker's: 0644 under umask 022, 0600 under 077" \
   || nok "K41: a run file's mode differs from its marker's" "022: ${k41_022:-write failed}; 077: ${k41_077:-write failed} (run marker)"
+
+# K42: a write requires the gate profile even when all other arguments are valid.
+rm -f "$KMARK"; krun "$KH"
+kw main privacy,compliance,security "$KB" "$KH" "$KRUN"
+if khex "$KRUN" && [ "$kst" -eq 64 ] && [ ! -e "$KMARK" ] \
+  && case "$kout" in *"$KUSAGE"*) true ;; *) false ;; esac; then
+  ok "K42: a write without the gate profile is a usage error and writes nothing"
+else
+  nok "K42: write without gate profile" "st=$kst run=$KRUN out=$kout"
+fi
 
 # =============================================================================
 # F1..F10 -- both hooks accept a PASS only while the gate run that wrote it is still the
@@ -6331,7 +6346,7 @@ FMD="$FCOMMON/forgeward-gate-markers"; FRUNS="$FCOMMON/forgeward-gate-runs"
 # (which mints the run; FRUN keeps its id), then the write with that id.
 fgate() {
   FRUN="$(cd "$FR" && "$WRITE" --revoke "$1" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-  ( cd "$FR" && "$WRITE" main privacy "$FB" "$1" "$FRUN" ) >/dev/null 2>&1
+  ( cd "$FR" && "$WRITE" main privacy,compliance,security "$FB" "$1" "$FRUN" full ) >/dev/null 2>&1
 }
 frevoke() { ( cd "$FR" && "$WRITE" --revoke "$1" ) >/dev/null 2>&1; }
 fallowed() { fout="$(pretool "$FR" "git push origin HEAD")"; [ -z "$fout" ]; }
@@ -6496,7 +6511,7 @@ SMD="$(git -C "$SR" rev-parse --path-format=absolute --git-common-dir)/forgeward
 sgate() { # sgate <commit>: a passing gate run on <commit> from the current checkout
   local run
   run="$(cd "$SR" && "$WRITE" --revoke "$1" 2>/dev/null | sed -n 's/^RUN_ID=//p')"
-  ( cd "$SR" && "$WRITE" main privacy "$SB" "$1" "$run" ) >/dev/null 2>&1
+  ( cd "$SR" && "$WRITE" main privacy,compliance,security "$SB" "$1" "$run" full ) >/dev/null 2>&1
 }
 sgate "$SC"
 ( cd "$SR" && echo 0.2.0 > VERSION && git commit -qam 'chore: bump version' ) >/dev/null 2>&1

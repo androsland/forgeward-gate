@@ -11,7 +11,7 @@
 #
 # Contract: git passes `<remote-name> <remote-url>` as $1/$2 and, on stdin, one line
 # per ref being pushed: `<local-ref> <local-sha> <remote-ref> <remote-sha>`. We block
-# (exit 1) the whole push if ANY branch ref being pushed lacks a fresh PASS marker,
+# (exit 1) the whole push if ANY branch ref being pushed lacks a fresh STANDARD_PASS or PASS,
 # or if Gitleaks finds a credential in the commits being published. The credential
 # scan runs for branch and tag updates whether or not a marker is fresh; deletions
 # publish no object and are skipped.
@@ -93,7 +93,7 @@ done
 marker_get() { # marker_get <file> <dotpath>
   local _out
   if [ "$_HAVE_JQ" = 1 ]; then
-    if _out="$("$_JQ_BIN" -r "$2 // empty" "$1" 2>/dev/null)"; then
+    if _out="$("$_JQ_BIN" -r "select(.schema == 6 and .passed == true) | $2 | strings" "$1" 2>/dev/null)"; then
       printf '%s' "$_out"
       return 0
     fi
@@ -104,6 +104,7 @@ marker_get() { # marker_get <file> <dotpath>
 path=sys.argv[1].lstrip(".").split(".")
 try:
     d=json.load(open(sys.argv[2]))
+    if d.get("schema") != 6 or d.get("passed") is not True: sys.exit(1)
     for k in path: d=d[k]
     sys.stdout.buffer.write((d if isinstance(d,str) else "").encode("utf-8","surrogateescape"))
 except Exception: pass' "$2" "$1"
@@ -323,12 +324,23 @@ is_fresh() { # is_fresh <branch> <tip>
   return "$rc"
 }
 snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
-  local base stored cur
+  local base stored cur fired result
+  result="$(marker_get "$1" '.result')" || return 1
+  fired="$(marker_get "$1" '.fired')" || return 1
+  [[ "$fired" =~ ^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$ ]] || return 1
+  [[ ",$fired," = *,compliance,* ]] || return 1
+  case "$result" in
+    STANDARD_PASS) [[ ",$fired," != *,security,* ]] || return 1 ;;
+    PASS) [[ ",$fired," = *,security,* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
   base="$(marker_get "$1" '.base')";        [ -n "$base" ]   || return 1
   stored="$(marker_get "$1" '.diff_hash')"; [ -n "$stored" ] || return 1
   cur="$("$DIFF_HASH" "$base" "$2" 2>/dev/null)" || return 1
   [ -n "$cur" ] && [ "$cur" = "$stored" ] || return 1
-  run_is_current "$1" "$2"
+  run_is_current "$1" "$2" || return 1
+  # Publish the tier only after checking this very same private snapshot.
+  fresh_result="$result"
 }
 
 blocked=()
@@ -392,12 +404,21 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${remote_ref:-}
   # The commit being published is <local_sha>, however its source was named. It is gated
   # iff some local branch's marker attests THIS commit: check every local branch whose tip
   # is <local_sha>, plus the destination branch name. No attesting marker -> fail closed.
-  gated=0
+  gated=
   for b in $(git for-each-ref --format='%(refname:short)' --points-at "$local_sha" refs/heads/ 2>/dev/null) "$rbranch"; do
     [ -n "$b" ] || continue
-    if is_fresh "$b" "$local_sha"; then gated=1; break; fi
+    if is_fresh "$b" "$local_sha"; then
+      gated="$fresh_result"
+      # A full receipt on another eligible branch supersedes the reminder.
+      [ "$gated" = PASS ] && break
+    fi
   done
-  [ "$gated" = 1 ] || blocked+=("$rbranch @ ${local_sha:0:12}")
+  case "$gated" in
+    PASS) ;;
+    STANDARD_PASS)
+      printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review is missing. Run /forgeward:gate --full ASAP.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
+    *) blocked+=("$rbranch @ ${local_sha:0:12}") ;;
+  esac
 done
 
 if [ "${#secret_findings[@]}" -gt 0 ]; then

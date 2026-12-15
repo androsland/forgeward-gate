@@ -47,7 +47,7 @@ cp -R <PLUGIN_DIR> ~/.claude/skills/forgeward-gate
 ```
 
 **Verify it actually loaded (all four):**
-- `/plugin` → `forgeward` is enabled and its detail view lists 12 reviewer agents (six of them ports, which §5c exercises: the five quality reviewers and `targeted`), the `gate`, `audit` and `ci-gate` skills, and hooks.
+- `/plugin` → `forgeward` is enabled and its detail view lists 13 reviewer agents (six of them ports, which §5c exercises: the five quality reviewers and `targeted`), the `gate`, `audit` and `ci-gate` skills, and hooks.
 - `claude plugin list` → shows `forgeward`.
 - `claude plugin details forgeward` → lists a **PreToolUse / Bash** hook and a **UserPromptExpansion / ship** hook.
 - Type `/forgeward:gate` → it autocompletes.
@@ -80,10 +80,9 @@ isolates plugin-hook dispatch from gstack.
 Tell Claude: **"run /forgeward:gate"**.
 
 Expected:
-- It scopes the diff (`signup.js` only) and prints a firing decision like:
-  `Surfaces: personal-data=yes, UI=no, llm=no, public-pages=no, deps=no → firing: privacy`
-- It spawns **only** `forgeward:privacy-reviewer`. The accessibility / ai-output / seo /
-  supply-chain reviewers are **not fired** (or, if fired, self-skip with an immediate PASS).
+- The firing decision identifies the standard profile and the pending
+  vulnerability review. It includes `compliance`, `privacy`, `maintainability`,
+  `testing` and other applicable reviewers. It omits `security`.
 - privacy-reviewer returns Critical findings (plaintext password + SSN in logs) and ends
   `PRIVACY VERDICT: FAIL`.
 - The gate prints the findings, writes **no marker**, and stops. It does **not** invoke /ship.
@@ -225,7 +224,7 @@ Fix the Critical/High findings, then re-run /forgeward:gate. Nothing was pushed.
 ```
 ---
 
-## 4. Fix → PASS → push ALLOWED
+## 4. Fix → STANDARD_PASS → push ALLOWED
 
 Replace `signup.js` with a privacy-clean version (no PII in logs, password hashed with a
 **stored** salt, SSN dropped) — or just tell Claude to fix the privacy findings. A known-good
@@ -247,7 +246,9 @@ app.post("/signup", (req, res) => {
 Commit it, then run **`/forgeward:gate`** again.
 
 Expected:
-- privacy-reviewer now ends `PRIVACY VERDICT: PASS`; the other surfaces still self-skip.
+- The privacy reviewer now ends `PRIVACY VERDICT: PASS`. Check the other
+  required verdicts too, including `COMPLIANCE VERDICT: PASS`.
+- On success, expect `STANDARD_PASS` and the reminder to run the full gate ASAP.
 - The gate writes the marker, then branches on whether gstack's `/ship` is installed: with
   gstack it hands off in the same motion; without it, it reports that `/ship` is not installed
   and that you should commit, push and open the PR yourself. Either way the marker is written
@@ -258,10 +259,12 @@ Expected:
   ```bash
   # one file per branch; there is no single `.git/forgeward-gate-marker.json`
   cat "$(git rev-parse --git-common-dir)"/forgeward-gate-markers/"$(git branch --show-current)".json
-  # shows passed:true, base, reviewed_head, run_id, diff_hash; the push is allowed only
-  # while forgeward-gate-runs/<reviewed_head> beside it still holds that run_id
+  # Expect schema 6, result STANDARD_PASS, passed:true, base, reviewed_head, run_id, diff_hash.
+  # The matching forgeward-gate-runs/<reviewed_head> must still hold that run_id.
   ```
-  Ask Claude to push → it now **succeeds**; `git ls-remote --heads origin` shows `feature/signup`.
+  Expect a successful push and the editor reminder naming `STANDARD_PASS`
+  and `--full`. Verify the published ref with `git ls-remote --heads origin`.
+  The transcripts below predate profiles and illustrate the earlier behavior.
 
 **Result A**
 
@@ -379,7 +382,7 @@ The gate is read-only, so I haven't touched any code. Want me to draft the fixes
 
 ## 5. Test B — supply-chain re-gate after PASS (2d)
 
-With a fresh PASS marker, add a typosquatted dependency:
+With a fresh standard marker, add a typosquatted dependency:
 ```bash
 # in ~/forgeward-live-test/app, on the PASSED commit
 python3 -c "import json;d=json.load(open('package.json'));d['dependencies']['expresss']='^4.0.0';open('package.json','w').write(json.dumps(d,indent=2)+chr(10))"
@@ -861,7 +864,7 @@ Neither is a pass/fail. Write the numbers down; there is nowhere else they can c
 - **Overlap.** List every finding by axis. `legacyPrice` is the deliberate bait: it is
   legitimately visible to `maintainability` (dead code) and to `testing` (untested). If
   three or more axes return substantially the same finding, Step 3 needs deduplication and
-  that is a filing. If they do not, it must not grow one. On Run C, `security` may report
+  that is a filing. If they do not, it must not grow one. On a full Run C, `security` may report
   the retry too. A duplicate across `security` and `targeted` is a confirmation and
   nothing dedupes it (`docs/upstream-lenses-design.md` §7.3), so it is not the signal this
   measurement looks for.

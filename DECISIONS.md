@@ -5,6 +5,29 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — allow standard and full gate results on every branch
+
+**Date:** 2026-12-15 · **Version:** 0.35.0
+
+The maintainer approved a change to the push requirement in the 2026-07-13
+decision to add a security reviewer and CI enforcement. Some review environments
+cannot perform vulnerability discovery. Requiring it for every code push
+prevented work from moving forward in those environments.
+
+The default standard profile requires compliance review and all other applicable
+standard reviewers. A fresh `STANDARD_PASS` permits a push to any branch, including
+the default branch. Vulnerability review remains outstanding. The gate and
+publishing hooks remind the operator to run `/forgeward:gate --full` as soon as
+possible. Only the full profile includes the separate security reviewer and can
+issue `PASS`. A failed or incomplete full run cannot fall back to standard.
+Existing credential checks and server-side requirements remain in place.
+
+This accepts the risk that a change can be published before vulnerability
+review. The compliance and targeted reviewers flagged that change under the
+prior policy on `9591f8b`. The maintainer approved a one-time exception for the
+PR introducing these profiles, subject to passing GitHub checks. The local
+review remains failed and no pass marker was issued for it.
+
 ## DECISION — resolve the Codex reviewer once from the session's spawn catalog
 
 **Date:** 2026-12-14 · **Version:** 0.34.0 (unreleased)

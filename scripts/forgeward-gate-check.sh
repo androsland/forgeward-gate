@@ -6,7 +6,7 @@
 #                       create), remind/deny when the current checkout's branch
 #                       has not passed /forgeward:gate.
 #   mode "expansion"    : block a Claude user-typed /ship expansion unless a
-#                         fresh PASS marker exists.
+#                         fresh STANDARD_PASS or PASS marker exists.
 #   mode "prompt-submit": inspect a Codex UserPromptSubmit payload and block a
 #                         direct /ship or $ship-style invocation unless fresh.
 #
@@ -138,7 +138,7 @@ except Exception: pass' "$1"
 marker_get() {
   local _out
   if [ "$_HAVE_JQ" = 1 ]; then
-    if _out="$("$_JQ_BIN" -r "$2 // empty" "$1" 2>/dev/null)"; then
+    if _out="$("$_JQ_BIN" -r "select(.schema == 6 and .passed == true) | $2 | strings" "$1" 2>/dev/null)"; then
       printf '%s' "$_out"
       return 0
     fi
@@ -149,6 +149,7 @@ marker_get() {
 path=sys.argv[1].lstrip(".").split(".")
 try:
     d=json.load(open(sys.argv[2]))
+    if d.get("schema") != 6 or d.get("passed") is not True: sys.exit(1)
     for k in path: d=d[k]
     sys.stdout.buffer.write((d if isinstance(d,str) else "").encode("utf-8","surrogateescape"))
 except Exception: pass' "$2" "$1"
@@ -223,12 +224,31 @@ is_fresh() { # is_fresh <branch> <tip>
   return "$rc"
 }
 snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
-  local base stored cur
+  local base stored cur fired result
+  result="$(marker_get "$1" '.result')" || return 1
+  fired="$(marker_get "$1" '.fired')" || return 1
+  [[ "$fired" =~ ^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$ ]] || return 1
+  [[ ",$fired," = *,compliance,* ]] || return 1
+  case "$result" in
+    STANDARD_PASS) [[ ",$fired," != *,security,* ]] || return 1 ;;
+    PASS) [[ ",$fired," = *,security,* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
   base="$(marker_get "$1" '.base')";        [ -n "$base" ]   || return 1
   stored="$(marker_get "$1" '.diff_hash')"; [ -n "$stored" ] || return 1
   cur="$("$DIFF_HASH" "$base" "$2" 2>/dev/null)" || return 1
   [ -n "$cur" ] && [ "$cur" = "$stored" ] || return 1
-  run_is_current "$1" "$2"
+  run_is_current "$1" "$2" || return 1
+  # Publish the tier only after checking this very same private snapshot.
+  fresh_result="$result"
+}
+
+# A system message is advisory. Leave the client's permission decision alone.
+allow_fresh() {
+  if [ "$fresh_result" = STANDARD_PASS ]; then
+    echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP."}'
+  fi
+  exit 0
 }
 
 # emit a deny decision (exit 0 + JSON) and exit; JSON-escape the reason
@@ -312,7 +332,7 @@ if [ "$mode" = "expansion" ] || [ "$mode" = "prompt-submit" ]; then
     exit 2
   fi
   git rev-parse --git-dir >/dev/null 2>&1 || exit 0
-  if is_fresh "$(current_branch)" "HEAD"; then exit 0; fi
+  if is_fresh "$(current_branch)" "HEAD"; then allow_fresh; fi
   block_ship
 fi
 
@@ -784,7 +804,7 @@ tgt="$(honor_cd "$cmd")"
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0   # not a git repo -> nothing to remind
 
 b="$(current_branch)"
-is_fresh "$b" "HEAD" && exit 0
+is_fresh "$b" "HEAD" && allow_fresh
 
 short="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 deny "forgeward gate: the current branch (${b} @ ${short}) has not passed /forgeward:gate. This is a fast best-effort reminder; the enforced check is the pre-push hook. Run /forgeward:gate, then push."

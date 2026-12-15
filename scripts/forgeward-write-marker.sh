@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id>
+# forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full>
 # forgeward-write-marker.sh --revoke <reviewed-head>
 #
 # Called by the /forgeward:gate skill ONLY after every fired reviewer returned
@@ -74,7 +74,7 @@ set -euo pipefail
 # last one was a complete bypass of an ambiguity guard before it was pinned.
 export LC_ALL=C
 usage() {
-  printf 'usage: forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id>\n' >&2
+  printf 'usage: forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full>\n' >&2
   printf '       forgeward-write-marker.sh --revoke <reviewed-head>\n' >&2
   exit 64
 }
@@ -102,10 +102,24 @@ if [ "${1:-}" = "--revoke" ]; then
   case "$reviewed_head_arg" in ''|-*) usage ;; esac
   full_id "reviewed head" "$reviewed_head_arg"
 else
-  [ "$#" -eq 5 ] || usage
-  base="$1"; fired="$2"; reviewed_base_arg="$3"; reviewed_head_arg="$4"; run_id="$5"
+  [ "$#" -eq 6 ] || usage
+  base="$1"; fired="$2"; reviewed_base_arg="$3"; reviewed_head_arg="$4"; run_id="$5"; profile="$6"
+  # The skill owns the verdicts. Require a consistent profile and bare reviewer
+  # names so a missing full verdict cannot silently become a standard receipt.
+  case "$profile" in
+    standard) result=STANDARD_PASS ;;
+    full) result=PASS ;;
+    *) usage ;;
+  esac
+  if ! [[ "$fired" =~ ^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$ ]] ||
+     [[ ",$fired," != *,compliance,* ]] ||
+     { [ "$profile" = full ] && [[ ",$fired," != *,security,* ]]; } ||
+     { [ "$profile" = standard ] && [[ ",$fired," = *,security,* ]]; }; then
+    echo "forgeward: invalid reviewers for $profile profile. Both require compliance. Only full requires and accepts security." >&2
+    exit 64
+  fi
   # Dash-led values are refused before git sees them: `git rev-parse` would read one as
-  # an option. <fired-csv> may be empty; the other four may not.
+  # an option.
   for _a in "$base" "$reviewed_base_arg" "$reviewed_head_arg" "$run_id"; do
     case "$_a" in ''|-*) usage ;; esac
   done
@@ -283,8 +297,8 @@ git merge-base "$base_commit" "$reviewed_head" >/dev/null 2>&1 || {
 
 head="$(commit_of HEAD)"
 if [ "$head" != "$reviewed_head" ]; then
-  printf 'forgeward: HEAD moved during the gate run (%s -> %s); nothing reviewed %s. Re-run /forgeward:gate.\n' \
-    "${reviewed_head:0:12}" "${head:0:12}" "${head:0:12}" >&2
+  printf 'forgeward: HEAD moved during the gate run (%s -> %s); nothing reviewed %s. Re-run /forgeward:gate --%s.\n' \
+    "${reviewed_head:0:12}" "${head:0:12}" "${head:0:12}" "$profile" >&2
   exit 1
 fi
 # The REVIEWED hash is what the marker stores. The LIVE hash is what the push hook will
@@ -296,7 +310,7 @@ hash="$("$here/forgeward-diff-hash.sh" "$reviewed_base" "$reviewed_head")" || {
 live="$("$here/forgeward-diff-hash.sh" "$base" "$reviewed_head")" || {
   echo "forgeward: could not hash '$base'...HEAD; nothing was written." >&2; exit 1; }
 if [ -z "$hash" ] || [ "$hash" != "$live" ]; then
-  printf "forgeward: the base '%s' moved during the gate run in a way that changes the reviewed diff; nothing reviewed the new diff. Re-run /forgeward:gate.\n" "$base" >&2
+  printf "forgeward: the base '%s' moved during the gate run in a way that changes the reviewed diff; nothing reviewed the new diff. Re-run /forgeward:gate --%s.\n" "$base" "$profile" >&2
   exit 1
 fi
 
@@ -304,8 +318,8 @@ fi
 # replaced the run file, or none was ever recorded. Checked here, after every other
 # check and before the environment probe runs, and again after the write below.
 superseded() { # superseded [<what happened>]
-  printf 'forgeward: a later gate run on %s superseded this one (or no run is recorded for that commit); %s. Re-run /forgeward:gate.\n' \
-    "${reviewed_head:0:12}" "${1:-nothing was written}" >&2
+  printf 'forgeward: a later gate run on %s superseded this one (or no run is recorded for that commit); %s. Re-run /forgeward:gate --%s.\n' \
+    "${reviewed_head:0:12}" "${1:-nothing was written}" "$profile" >&2
   exit 1
 }
 [ "$(current_run)" = "$run_id" ] || superseded
@@ -320,9 +334,7 @@ superseded() { # superseded [<what happened>]
 #
 # THIS IS PROVENANCE, NOT ENFORCEMENT. Nothing reads the field back — no freshness
 # check consults it, no push is refused because of it. It answers "what did this PASS
-# mean?" after the fact. Same is true of the `schema` number beside it, which is
-# written here and read by nothing in the repo; do not mistake either for a
-# compatibility mechanism.
+# mean?" after the fact. The schema and result, by contrast, are checked by both hooks.
 #
 # NEVER BLOCKS THE MARKER. The probe exits 0 by design, but it is still an external
 # process that can be missing, unreadable, or replaced. A reviewer PASS that was
@@ -393,7 +405,8 @@ mkdir -p "$(dirname "$marker")"
 
 content="$(cat <<EOF
 {
-  "schema": 5,
+  "schema": 6,
+  "result": "$result",
   "passed": true,
   "branch": "$branch",
   "base": "$base",
@@ -496,4 +509,7 @@ EOF
 }
 gc_markers 2>/dev/null || true
 
-echo "forgeward gate: PASS marker written for '$branch' @ ${reviewed_head:0:8} (substantive-diff hash ${hash:0:12})"
+echo "forgeward gate: $result marker written for '$branch' @ ${reviewed_head:0:8} (substantive-diff hash ${hash:0:12})"
+if [ "$result" = STANDARD_PASS ]; then
+  echo "forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP." >&2
+fi
