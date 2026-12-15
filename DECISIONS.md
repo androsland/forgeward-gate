@@ -5,6 +5,15 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — default Codex reviewers to Sol
+
+**Date:** 2026-12-15 · **Version:** 0.35.1
+
+The maintainer reported that Terra reviewers struggled with changes spanning
+many files. Gate and Audit now default to the newest stable Sol that supports
+medium reasoning. This changes only the default family in the 0.34.0 decision.
+The live catalog, per-run overrides and explicit fallback rules still apply.
+
 ## DECISION — allow standard and full gate results on every branch
 
 **Date:** 2026-12-15 · **Version:** 0.35.0

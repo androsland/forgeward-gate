@@ -392,7 +392,7 @@ commit that was fixing it — a line number cannot survive its own fix.
   `agents/*-reviewer.md` to `model: sonnet` and `effort: medium`; Codex Gate spawns pin
   the model resolved once by `scripts/forgeward-codex-reviewers.md` from the live
   spawn catalog, `reasoning_effort: medium` and `fork_turns: none`. Default to the newest
-  stable eligible Terra. Only a direct operator request may change the model or approve
+  stable eligible Sol. Only a direct operator request may change the model or approve
   fallbacks. A resolution or launch failure follows the launch-failed path. Audit's
   independent verifiers use the same runtime selections. A new reviewer must join both
   enumerations in `test/dual-client-test.sh`, and a new subagent launch in any Forgeward

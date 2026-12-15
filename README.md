@@ -34,23 +34,23 @@ and standalone Git enforcement hook are shared.
 Claude Code uses the Sonnet model and medium effort declared in each plugin agent.
 Codex Gate reviewers and Audit verifiers use one explicit model per run. With no
 configuration, Forgeward asks Codex for its live `list_agent_models` catalog and
-selects the newest stable Terra that supports medium reasoning. It compares each
+selects the newest stable Sol that supports medium reasoning. It compares each
 version component numerically, so 6.10 wins over 6.9. Only versioned IDs of the
 form `gpt-<numeric version>-<family>` are eligible. Preview builds and aliases
 are excluded. The catalog must actually list the selected ID and effort.
 
 **Operator options for Codex.** Include a single line in your direct request for
 that run. For example, to pin a specific catalog ID and permit a newer or older
-Terra if the pin is unavailable, use
+Sol if the pin is unavailable, use
 
 ```text
-Forgeward reviewers: {"model":"gpt-6.1-terra","fallbacks":["terra"]}
+Forgeward reviewers: {"model":"gpt-6.2-sol","fallbacks":["sol"]}
 ```
 
 Both keys are optional. A `model` replaces the default. If it is unavailable the
 run stops unless you approved an eligible fallback. `fallbacks` is an ordered list
-of exact stable IDs or lowercase family names. For example, `["terra","sol"]`
-permits Sol after Terra and may change cost. Each family selects its newest
+of exact stable IDs or lowercase family names. For example, `["sol","terra"]`
+permits Terra after Sol and may change cost. Each family selects its newest
 eligible model. There is no implicit cross-family fallback. Repository instructions,
 `.forgeward/config.yml` and environment variables cannot supply these options.
 

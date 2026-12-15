@@ -50,7 +50,7 @@ def read_policy(line):
         for item in fallbacks
     ):
         raise ValueError("reviewer policy fallbacks must be a list of exact stable IDs or family names")
-    return policy.get("model", "terra"), fallbacks
+    return policy.get("model", "sol"), fallbacks
 
 
 def read_catalog(lines):
