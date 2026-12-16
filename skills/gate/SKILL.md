@@ -698,17 +698,19 @@ verdict. Redact sensitive values. See the contract for the field types.
 Give every reviewer this text word for word as part of that format:
 
 > Your final reply (on Claude Code, the message you hand back) must contain your whole
-> report, both final lines included; never point to text written earlier. Put the
-> `FORGEWARD` line directly before the verdict line, with no blank line between them.
+> report and its final lines; never point to text written earlier. Put the `FORGEWARD`
+> line directly before the verdict line, with no blank line between them. Where your
+> rubric requires no verdict, the `FORGEWARD` line is your last line.
 > The engine screens your whole reply. One match voids the entire reply and your review
-> earns no credit. Never write secret, token, password, passwd, api_key or api_token
-> (alone or ending a name such as client_secret) followed by a colon or an equals sign,
-> even as a label and even with a space before it. Write a sentence instead ("Money and
-> secret classes do not apply.", "The CSRF token is missing."). Never write the word
-> bearer followed by another word. Never write an email address unless its domain is
-> exactly example.com, example.net or example.org, or ends in .example, .invalid,
-> .localhost or .test; describe any other address in words. Never write control or
-> text-direction characters. Cite where a credential is, never its value.
+> earns no credit. Never write secret, token, password, passwd, api_key or api_token (in
+> any spelling, such as apiKey or API-key, alone or ending a name such as client_secret)
+> followed by a colon or an equals sign, even as a label and even with a space before it.
+> Write a sentence instead ("Money and secret classes do not apply.", "The CSRF token is
+> missing."). Never write the word bearer followed by another word. Never copy a
+> private-key header line. Never write an email address unless its domain is exactly
+> example.com, example.net or example.org, or ends in .example, .invalid, .localhost or
+> .test; describe any other address in words. Never write control or text-direction
+> characters. Cite where a credential is, never its value.
 
 For each reviewer selected for launch, spawn it in parallel. Select the runtime path automatically:
 
@@ -819,17 +821,21 @@ non-final output earns positive credit.
 **Copy the final reply only.** On Claude Code that is the message the agent hands back;
 text it wrote earlier in its run is not its reply, and never lift a report out of that
 text yourself. When a returned final reply carries neither a `FORGEWARD` line nor a
-verdict line, you may ask that same recorded agent id **once** to re-send, through the
-session's call for messaging an existing agent (**SendMessage** on Claude Code), with
-exactly this message and nothing added:
+verdict line, you may ask that same recorded agent id **once** to re-send, through a
+session call that resumes a finished agent with a new message and returns its new final
+reply (**SendMessage** on Claude Code), with exactly this message and nothing added:
 
-`Your final reply did not contain your report. Re-send your complete report from this review as your final reply, ending with the FORGEWARD line directly followed by your verdict line. Do no new review. If you did not finish the review, say so and write no report.`
+`Your final reply did not contain your report. Re-send your complete report from this review as your final reply, ending with your FORGEWARD line, directly followed by your verdict line if your rubric calls for one. Do no new review. If you did not finish the review, say so and write no report.`
 
 Its answer becomes that reviewer's final reply and is accounted as it stands. Never
 combine it with the first reply, never repair it, and never ask again. Never send the
 message for any other defect, to any other agent id, or with any finding or verdict
-named. Where the session has no call for messaging an existing agent, account for the
-first reply as it stands. Step 3 names every reviewer asked.
+named. Where the session has no such call, account for the first reply as it stands.
+**If the first reply states a finding or a verdict that the re-sent report drops or
+contradicts**, set that review's reason to
+`Re-sent report differs from the first final reply`: a reason withholds the reviewer's
+credit, so the run cannot pass on the answer that dropped it. Otherwise leave the reason
+empty and record the re-send in Step 3 only, which names every reviewer asked.
 
 ### 2d — Check the workspace and finalize
 

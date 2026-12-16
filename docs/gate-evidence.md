@@ -140,14 +140,16 @@ credentials, raw tool logs or private data. If a reply cannot be transferred
 safely, withhold it and record a reason.
 
 The engine screens the whole reply, and one match voids all of it: the reply
-earns no credit and is not retained. Reviewers get the shapes in plain words
-as part of the verdict format (`skills/gate/SKILL.md` Step 2b): never secret,
-token, password, passwd, api_key or api_token, alone or ending a longer name
-such as client_secret, followed by a colon or an equals sign, even as a label;
-never the word bearer followed by another word; no email address except at
-exactly example.com, example.net or example.org or under the .example,
-.invalid, .localhost or .test domains; and no control or text-direction
-characters. A rejection names the failed check and its 1-based line, never
+earns no credit and its text is not retained. Safe structured findings in it
+still count, so a blocker it reports can still fail the gate. Reviewers get
+the shapes in plain words as part of the verdict format
+(`skills/gate/SKILL.md` Step 2b): never secret, token, password, passwd,
+api_key or api_token, in any spelling such as apiKey or API-key, alone or
+ending a longer name such as client_secret, followed by a colon or an equals
+sign, even as a label; never the word bearer followed by another word; never
+a private-key header line; no email address except at exactly example.com,
+example.net or example.org or under the .example, .invalid, .localhost or
+.test domains; and no control or text-direction characters. A rejection names the failed check and its 1-based line, never
 the matched text: `invalid output: credential-shaped text on line 3`,
 `invalid output: email address outside the reserved domains on line 3`,
 `invalid output: control or direction character on line 3` or
@@ -172,7 +174,9 @@ fails. The final reply must carry the whole report, and the client copies
 that reply only: on Claude Code it is the message the agent hands back.
 Step 2c of the skill allows one fixed re-send request when a final reply
 carries neither a `FORGEWARD` line nor a verdict line. The client discloses
-it in its own report; the engine does not record it.
+it in its own report; the engine does not record it. When the re-sent report
+drops or contradicts a finding or verdict the first reply stated, the client
+gives that review a reason, which withholds its credit.
 
 After the final response or confirmed accounting for each reviewer, invoke
 `python3 -I -S -B "$plugin/scripts/forgeward-gate.py" finish "$directory" "$head" "$plan_id"`

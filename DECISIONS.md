@@ -12,10 +12,11 @@ Sections are **newest first**.
 A `--full` gate on another repository came back INCOMPLETE with every reviewer
 at PASS. The targeted reviewer's first line read as a class name, a colon and a
 word, which `CREDENTIAL` treats as a credential. The report said only
-`invalid output`, and finding the cause took four steps. On 2026-12-16 two further
-traps cost reruns the same way: 2 of 26 replies put a blank line between the
-`FORGEWARD` line and the verdict, and 1 of 35 handed back a summary while its
-report sat in earlier text.
+`invalid output`, and finding the cause took four steps. Two more traps appeared
+the same day. 2 of 26 replies put a blank line between the `FORGEWARD` line and
+the verdict, which cost another rerun. 1 of 35 handed back a summary while its
+report sat in earlier text. That run passed only because the orchestrator asked
+the agent to re-send, which nothing in the skill allowed.
 
 **`CREDENTIAL` and `EMAIL` keep exactly their strictness.** A false positive costs
 a rerun. A false negative stores a credential in a retained report. Every
@@ -47,9 +48,17 @@ stands. What bounds it:
 - The trigger is mechanical, so a reply that already holds a FAIL never qualifies.
 - The text is fixed, so it names no finding and no verdict.
 - The message forbids new review and lets an unfinished reviewer say it has no
-  report rather than write one.
+  report rather than write one. It asks for a verdict only where the rubric
+  calls for one, because the compliance rubric requires none on unreadable
+  evidence.
 - The answer is never combined with the first reply and never followed by a
   second request.
+- If the re-sent report drops or contradicts a finding or verdict the first
+  reply stated, the review gets a reason, which withholds credit. The outside
+  review of this branch found that hole: without that rule, a run could pass on
+  the answer that dropped a finding.
+- Only a call that resumes a finished agent qualifies. A message that is merely
+  queued would hold the gate with no deadline.
 
 It adds no trust the gate did not already place in the orchestrator, which
 relays every reply unverified. **Non-goal:** the re-send is disclosed in the

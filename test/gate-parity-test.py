@@ -41,6 +41,20 @@ def make_plan(runtime, model, scope_updates=None, request_updates=None, rubrics=
     return policy.make_plan(scope, request, RUBRICS if rubrics is None else rubrics)
 
 
+def decoded_strings(value):
+    # Every decoded string in a report. A search of its JSON text cannot see a
+    # control character, because json.dumps escapes it.
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from decoded_strings(key)
+            yield from decoded_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from decoded_strings(item)
+
+
 def returned_output(plan, reviewer, verdict="PASS", **updates):
     report = dict(
         plan_id=policy.digest(plan), reviewer=reviewer,
@@ -95,6 +109,8 @@ KNOWN_FALSE_POSITIVES = (
     ("password: never logged", CREDENTIAL_SHAPED),
     ("OAuth bearer tokens are not read here", CREDENTIAL_SHAPED),
     ("The fixture user parent@test.local signs in", FOREIGN_EMAIL),
+    ("apiKey: omitted from the request", CREDENTIAL_SHAPED),
+    ("API-key: omitted from the request", CREDENTIAL_SHAPED),
 )
 # The same content, written the way the verdict-format instruction asks.
 SCREEN_SAFE = (
@@ -735,11 +751,11 @@ class GateParityTest(unittest.TestCase):
                         self.assertNotIn("invalid output", [r.split(" — ", 1)[1]
                                                             for r in result["reasons"] if " — " in r])
                         self.assertTrue(policy.safe_text(reason))
-                        retained = json.dumps(result, ensure_ascii=False)
-                        self.assertNotIn(text, retained)
-                        match = (policy.CREDENTIAL.search(text) or policy.EMAIL.search(text) or
-                                 policy.UNSAFE_CHAR.search(text))
-                        self.assertNotIn(match[0], retained)
+                        match = (policy.UNSAFE_CHAR.search(text) or policy.CREDENTIAL.search(text) or
+                                 policy.EMAIL.search(text))
+                        for retained in decoded_strings(result):
+                            self.assertNotIn(text, retained)
+                            self.assertNotIn(match[0], retained)
 
     # Pre-fix control: the oversize path also read the bare "invalid output".
     def test_oversize_output_names_the_size_check(self):
@@ -875,6 +891,10 @@ class GateParityTest(unittest.TestCase):
 
         for result in self.assert_parity("UNAVAILABLE", ("testing.*synthetic denial",), unavailable):
             self.assertNotIn("testing — expected final FORGEWARD evidence", result["reasons"])
+            plan = result["plan"]
+            statement = returned_output(plan, "testing", verdict=None, completed=[])
+            self.assertEqual(review(result["evidence"], "testing")["output"], statement + "\n")
+            self.assertEqual(policy.evaluate(plan, result["evidence"], workspace="clean"), result)
 
 
 if __name__ == "__main__":

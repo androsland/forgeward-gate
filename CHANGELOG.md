@@ -18,7 +18,8 @@
 - The gate copies each reviewer's final reply only. When that reply carries
   neither a `FORGEWARD` line nor a verdict, the gate may ask the same
   reviewer once, with a fixed message, to re-send its report, and says so
-  in its report.
+  in its report. A re-sent report that drops a finding or verdict the
+  first reply stated earns no credit.
 
 ### Upgrade note
 
