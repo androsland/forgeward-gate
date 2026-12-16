@@ -23,6 +23,35 @@ BLOCKING = ("Critical", "High")
 SEVERITIES = BLOCKING + ("Medium", "Low", "Informational")
 OID = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
 SHA256 = re.compile(r"[a-f0-9]{64}")
+REPORTED_SETTING = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
+MAX_TEXT_BYTES = 128 * 1024
+UNSAFE_CHAR = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f"
+                         r"\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+CREDENTIAL = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"
+    r"|\bauthorization[ \t]*:[ \t]*bearer[ \t]+[A-Za-z0-9._~+/-]+"
+    r"|\bbearer[ \t]+[A-Za-z0-9._~+/-]{6,}"
+    r"|(?<![\w./\\-])(?:[a-z0-9_]*[_-])?(?:access[_-]?token|refresh[_-]?token|auth[_-]?token|"
+    r"api[_-]?token|api[_-]?key|token|password|passwd|secret)[\"']?[ \t]*[:=][ \t]*"
+    r"[\"'`]?[^\s\"'`;,}\]]+", re.I)
+EMAIL = re.compile(r"\b[A-Z0-9_.%+-]{1,64}@"
+                   r"((?:[A-Z0-9-]{1,63}\.)+[A-Z]{2,63})\b", re.I)
+
+
+def bounded_text(value):
+    return (isinstance(value, str) and len(value) <= MAX_TEXT_BYTES and
+            len(value.encode("utf-8", "surrogatepass")) <= MAX_TEXT_BYTES)
+
+
+def safe_text(value):
+    if not bounded_text(value) or UNSAFE_CHAR.search(value) or CREDENTIAL.search(value):
+        return False
+    for match in EMAIL.finditer(value):
+        domain = match[1].lower()
+        if domain not in ("example.com", "example.net", "example.org") and not domain.endswith(
+                (".example", ".invalid", ".localhost", ".test")):
+            return False
+    return True
 
 
 def require(condition, message):
@@ -36,8 +65,7 @@ def fields(obj, names, label):
 
 
 def string(value, label, empty=False):
-    require(isinstance(value, str) and (empty or value.strip()) and
-            not re.search(r"[\x00\ud800-\udfff]", value), "invalid " + label)
+    require(safe_text(value) and (empty or value.strip()), "invalid " + label)
     return value
 
 
@@ -173,6 +201,7 @@ def returned(row, output, plan_id, checks):
     lines = output.splitlines()
     statements = [line for line in lines if re.match(r"\s*FORGEWARD\b", line)]
     require(statements, "missing FORGEWARD evidence")
+    malformed = False
     for line in statements:
         try:
             statement = parse(line.lstrip()[len("FORGEWARD "):])
@@ -193,6 +222,7 @@ def returned(row, output, plan_id, checks):
                     string(finding[key], key)
                 row["findings"].append(finding)
             except ValueError as exc:
+                malformed = True
                 row["reasons"].append(str(exc))
     require(len(statements) == 1, "duplicate FORGEWARD evidence")
     require(statements[0].startswith("FORGEWARD "), "invalid FORGEWARD evidence prefix")
@@ -205,6 +235,9 @@ def returned(row, output, plan_id, checks):
         row["reasons"].append("missing coverage " + ", ".join(missing))
     verdicts = [line for line in lines if re.search(r"\bVERDICT\s*:", line, re.I)
                 and line != statements[0]]
+    if row["state"] == "unavailable" and not verdicts:
+        require(statements[0] == lines[-1], "expected final FORGEWARD evidence")
+        return None if malformed else output.splitlines(keepends=True)[-1]
     require(len(verdicts) == 1, "missing or duplicate verdict")
     expected = name.upper() + " VERDICT: "
     require(len(lines) >= 2 and statements[0] == lines[-2], "expected FORGEWARD before final verdict")
@@ -214,11 +247,26 @@ def returned(row, output, plan_id, checks):
     blocking = any(f["severity"] in BLOCKING for f in row["findings"])
     if (row["verdict"] == "FAIL") != blocking:
         row["reasons"].append("verdict disagrees with measured blockers")
+        malformed = True
+    # Keep the exact statement and verdict. Introductory prose is not used
+    # by the decision and can contain arbitrary logs.
+    return None if malformed else "".join(output.splitlines(keepends=True)[-2:])
+
+
+def launch_receipt(receipt, requested):
+    fields(receipt, "agent_id model effort", "launch receipt")
+    agent = string(receipt["agent_id"], "agent id")
+    conflicts = [key for key in ("model", "effort")
+                 if receipt[key] is not None and receipt[key] != requested[key]]
+    malformed = any(not safe_text(receipt[key]) or not REPORTED_SETTING.fullmatch(receipt[key])
+                    for key in conflicts)
+    return agent, conflicts, malformed
 
 
 def account(row, receipt, review, plan, plan_id):
     name = row["reviewer"]
-    if set(review) != set("reviewer agent_id state reason output".split()):
+    malformed = set(review) != set("reviewer agent_id state reason output".split())
+    if malformed:
         row["reasons"].append("invalid result fields")
     state = review.get("state")
     require(state in ("returned", "unavailable", "errored", "stopped", "unconfirmed", "not-started"),
@@ -227,29 +275,38 @@ def account(row, receipt, review, plan, plan_id):
     try:
         reason = string(review.get("reason"), "reviewer reason", empty=True)
     except ValueError as exc:
+        malformed = True
         row["reasons"].append(str(exc))
         reason = ""
-    output = string(review.get("output"), "output", empty=True)
+    output = review.get("output")
+    require(bounded_text(output), "invalid output")
+    if not safe_text(output):
+        # A bounded, unsafe reply can't receive credit or be retained. Inspect
+        # its structured fields separately so safe findings remain visible.
+        row["reasons"].append("invalid output")
+        malformed = True
     if state == "not-started":
         require(receipt is None and review.get("agent_id") is None, "unexpected launch receipt")
     else:
-        fields(receipt, "agent_id model effort", "launch receipt")
-        agent = string(receipt["agent_id"], "agent id")
+        agent, conflicts, invalid = launch_receipt(receipt, plan["requested"])
         require(review.get("agent_id") == agent, "wrong agent id")
         row["agent_id"] = agent
-        for key in ("model", "effort"):
-            if receipt[key] is not None and receipt[key] != plan["requested"][key]:
-                row["reasons"].append("conflicting launch " + key)
-                row["state"] = "errored"
+        for key in conflicts:
+            row["reasons"].append("conflicting launch " + key)
+            row["state"] = "errored"
+        malformed |= invalid
     if state in ("returned", "unavailable"):
         if state == "unavailable":
             row["reasons"].append("mandatory capability unavailable")
         if reason:
             row["reasons"].append(reason)
-        returned(row, output, plan_id, plan["required"][name])
+        retained = returned(row, output, plan_id, plan["required"][name]) if (
+            state == "returned" or output) else ""
     else:
         row["reasons"].append(state + (" — " + reason if reason else ""))
         require(not output, "output without a final return")
+        retained = ""
+    return None if malformed else retained
 
 
 def evaluate(plan, evidence, workspace="unchecked"):
@@ -265,21 +322,27 @@ def evaluate(plan, evidence, workspace="unchecked"):
     reviews = {}
     receipts = {}
     outcome = None
+    malformed = False
     # Reject foreign envelopes as a whole. Once identity is established,
     # account for every usable reply even if the run metadata is malformed.
     if not isinstance(evidence, dict) or type(evidence.get("schema")) is not int or evidence["schema"] != SCHEMA:
+        malformed = True
         reasons.append("missing evidence or incompatible evidence schema")
     elif evidence.get("plan_id") != plan_id:
+        malformed = True
         reasons.append("wrong plan_id for this run, policy or scope")
     else:
         if set(evidence) != set("schema plan_id outcome reason receipts reviews".split()):
+            malformed = True
             reasons.append("invalid evidence fields")
         outcome = evidence.get("outcome")
         if outcome not in ("finished", "launch-failed", "cancelled"):
+            malformed = True
             reasons.append("unknown run outcome")
         try:
             reason = string(evidence.get("reason"), "run reason", empty=True)
         except ValueError as exc:
+            malformed = True
             reasons.append(str(exc))
             reason = ""
         if outcome == "launch-failed":
@@ -291,42 +354,63 @@ def evaluate(plan, evidence, workspace="unchecked"):
         if isinstance(evidence.get("receipts"), dict):
             receipts = evidence["receipts"]
             if not set(receipts) <= set(plan["required"]):
+                malformed = True
                 reasons.append("unexpected receipt")
         else:
+            malformed = True
             reasons.append("invalid launch receipts")
         results = evidence.get("reviews")
         if not isinstance(results, list):
+            malformed = True
             reasons.append("invalid reviews")
             results = []
         for review in results:
             if not isinstance(review, dict) or not isinstance(review.get("reviewer"), str):
+                malformed = True
                 reasons.append("malformed reviewer evidence")
                 continue
             name = review["reviewer"]
             if name not in plan["required"]:
+                malformed = True
                 reasons.append("unexpected reviewer")
             else:
                 reviews.setdefault(name, []).append(review)
+        for name in sorted((set(receipts) & set(plan["required"])) - set(reviews)):
+            try:
+                _, conflicts, invalid = launch_receipt(receipts[name], plan["requested"])
+                errors.extend(name + " — conflicting launch " + key for key in conflicts)
+                malformed |= invalid
+            except ValueError as exc:
+                malformed = True
+                reasons.append(name + " — " + str(exc))
 
     rows = []
     agents = set()
     blockers = []
+    outputs = {}
     for name in sorted(plan["required"]):
         entries = reviews.get(name, [])
         if len(entries) > 1:
+            malformed = True
             reasons.append("duplicate reviewer " + name)
         # Keep each matching result visible even when the axis is ambiguous.
         for entry in entries or [None]:
             row = dict(reviewer=name, agent_id=None, state="missing", completed=[],
                        limitations=[], findings=[], reasons=[], verdict=None)
             rows.append(row)
-            try:
-                require(entry is not None, "missing reviewer evidence")
-                account(row, receipts.get(name), entry, plan, plan_id)
-            except ValueError as exc:
-                row["reasons"].append(str(exc))
+            if entry is None:
+                row["reasons"].append("missing reviewer evidence")
+            else:
+                try:
+                    require(name not in receipts or receipts[name] is not None, "invalid launch receipt")
+                    outputs[name] = account(row, receipts.get(name), entry, plan, plan_id)
+                    malformed |= outputs[name] is None
+                except ValueError as exc:
+                    malformed = True
+                    row["reasons"].append(str(exc))
             if row["agent_id"] is not None:
                 if row["agent_id"] in agents:
+                    malformed = True
                     row["reasons"].append("duplicate agent id")
                 agents.add(row["agent_id"])
             if any(f["severity"] in BLOCKING for f in row["findings"]):
@@ -359,6 +443,8 @@ def evaluate(plan, evidence, workspace="unchecked"):
     else:
         decision = "PASS"
         reasons.append("All required reviewers passed with complete coverage")
+    evidence = None if malformed else dict(evidence, reviews=[
+        dict(item, output=outputs[item["reviewer"]]) for item in evidence["reviews"]])
     return dict(schema=SCHEMA, plan=plan, plan_id=plan_id, workspace=workspace,
                 evidence=evidence, decision=decision, evidence_decision=decision, reviewers=rows,
                 reasons=errors + blockers + unavailable + reasons, authorized=False, marker=None)

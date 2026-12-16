@@ -47,6 +47,7 @@ class Host(unittest.TestCase):
         self.events = []
         self.reply = None
         self.fail_scope = False
+        self.catalog = catalog
         for patch in (mock.patch.object(host.client, "call", side_effect=self.provider),
                       mock.patch.object(gate, "emit", side_effect=self.events.append)):
             patch.start()
@@ -58,12 +59,13 @@ class Host(unittest.TestCase):
         self.assertFalse(self.marker.exists())
         self.assertNotIn(str(self.artifacts), json.dumps(payload))
         self.assertNotIn("run_id", payload)
+        self.assertEqual(payload["repository"], self.repo.resolve().as_posix())
         self.assertEqual(payload["base_ref"], "main")
         self.assertEqual((payload["base"], payload["head"]), (self.base, self.head))
         if phase == "scope":
             if self.fail_scope:
                 return 1, b"private diagnostic"
-            return 0, gate.encoded(dict(self.observation, catalog=catalog if runtime == "codex" else None))
+            return 0, gate.encoded(dict(self.observation, catalog=self.catalog if runtime == "codex" else None))
         self.assertEqual(phase, "review")
         self.assertTrue(any(event.startswith("ACHIEVABLE=") for event in self.events))
         self.assertEqual(payload["requested"]["model"], "sonnet" if runtime == "claude" else "gpt-6.2-sol")
@@ -101,10 +103,11 @@ class Host(unittest.TestCase):
             self.assertEqual(report["marker"], tier)
             self.assertEqual(gate.observe(report["plan"]), tier)
             self.assertEqual("security" in report["plan"]["required"], profile == "full")
+            self.assertIn("Scope disclosures — No routes", self.events)
             self.reply = lambda payload, evidence: (1, gate.encoded(evidence))
             report = self.invoke("ERROR", runtime, profile=profile)
             self.assertEqual(report["evidence_decision"], "PASS")
-            self.assertIn("review process exited 1", str(report["reasons"]))
+            self.assertIn("review exchange failed", str(report["reasons"]))
             gate.recompute(report, report["plan_id"])
 
     def test_unavailable_and_opt_in_partial(self):
@@ -132,7 +135,7 @@ class Host(unittest.TestCase):
         report = self.invoke("ERROR", partial=True, previous=previous)
         skipped = next(r for r in report["reviewers"] if r["reviewer"] == "testing")
         self.assertEqual(skipped["state"], "not-started")
-        self.assertIn("review process exited 1", str(report["reasons"]))
+        self.assertIn("review exchange failed", str(report["reasons"]))
 
     def test_invalid_or_cancelled_client(self):
         self.reply = lambda payload, evidence: (0, b"PASS")
@@ -146,7 +149,7 @@ class Host(unittest.TestCase):
         self.assertIn("unconfirmed", str(report["reasons"]))
         self.fail_scope = True
         report = self.invoke("ERROR")
-        self.assertIn("scope process exited 1", str(report["reasons"]))
+        self.assertIn("scope exchange failed", str(report["reasons"]))
         self.assertNotIn("private diagnostic", str(report))
         self.assertNotIn("review", self.events)
 
@@ -184,6 +187,34 @@ class Host(unittest.TestCase):
         self.assertEqual(report["plan"]["head"], self.head)
         self.assertTrue(all(row["state"] == "not-started" for row in report["reviewers"]))
         self.assertNotIn("review", self.events)
+
+    def assert_rejected_text(self, text, diagnostic):
+        report = self.invoke("ERROR")
+        self.assertIn(diagnostic, str(report["reasons"]))
+        self.assertNotIn("review", self.events)
+        self.assertNotIn(text, "\n".join(self.events))
+        for path in self.directory().iterdir():
+            self.assertNotIn(text.encode("utf-8"), path.read_bytes())
+
+    def test_scope_and_catalog_text_rejected_before_display_or_storage(self):
+        key = "-----BEGIN PRIVATE KEY-----"
+        self.observation["notes"] = key
+        self.assert_rejected_text(key, "invalid scope notes")
+        self.observation["notes"] = "oversized notes " + "é" * (8 * 1024)
+        self.assert_rejected_text("oversized notes", "invalid scope notes")
+        self.observation["notes"] = "No routes"
+        self.catalog = catalog.replace("Synthetic", key)
+        self.assert_rejected_text(key, "invalid live model catalog")
+        self.catalog = catalog.replace("Synthetic", "oversized catalog " + "é" * (32 * 1024))
+        self.assert_rejected_text("oversized catalog", "invalid live model catalog")
+
+    def test_model_selection_diagnostic_rejected_before_display_or_storage(self):
+        key = "-----BEGIN PRIVATE KEY-----"
+        with mock.patch.object(gate.policy._codex, "resolve", side_effect=ValueError(key)):
+            self.assert_rejected_text(key, "invalid model selection diagnostic")
+        with mock.patch.object(gate.policy._codex, "resolve", side_effect=ValueError(
+                "oversized selection " + "é" * (8 * 1024))):
+            self.assert_rejected_text("oversized selection", "invalid model selection diagnostic")
 
     def test_unicode_branch_and_interrupted_reporting(self):
         self.git("branch", "-m", "café")

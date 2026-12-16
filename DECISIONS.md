@@ -5,6 +5,27 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — keep provider sessions under operator control
+
+**Date:** 2026-12-16 · **Version:** 0.42.0 (unreleased)
+
+The initial standard review of `c1f5719` found that counting CLI launches
+did not bound the cost of the work inside them. A session can delegate
+reviews. The two clients lack a shared way to enforce a total budget
+across that work. The initial prototype also saved raw calibration logs.
+
+Supersede automatic client launches in the optional host and calibration
+prototype. Use a bounded exchange with an authorized session. The operator
+controls the handoff and any account use. The normal plugin stays in chat.
+This trades unattended calibration for explicit control. The direct sample's
+status is operator-reported. Keep it separate from the recomputed evidence
+and observed marker. A sample cannot authorize publication.
+
+Keep the accepted reviewer statements needed for verification. Withhold
+rejected envelopes from storage while preserving safe findings and reasons.
+Some malformed submissions will consequently lack replayable evidence.
+No historical sample justifies accepting one.
+
 ## DECISION — keep interactive gates in the current plugin session
 
 **Date:** 2026-12-16 · **Version:** 0.42.0 (unreleased)

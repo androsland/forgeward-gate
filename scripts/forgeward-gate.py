@@ -16,6 +16,7 @@ import forgeward_policy as policy
 import forgeward_report as display
 
 require = policy.require
+MAX_INPUT_BYTES = 1024 * 1024
 
 
 def sha(data):
@@ -36,6 +37,18 @@ def save(path, data):
 
 def encoded(obj):
     return (json.dumps(obj, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("ascii")
+
+
+def bounded_input(raw=None):
+    if raw is None:
+        raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
+    require(isinstance(raw, bytes), "expected UTF-8 input bytes")
+    require(len(raw) <= MAX_INPUT_BYTES, "input exceeds 1 MiB")
+    return raw
+
+
+def safe_diagnostic(text):
+    return text if policy.safe_text(text) else "Unsafe diagnostic withheld"
 
 
 def command_for(name):
@@ -122,11 +135,12 @@ def run_authority(path):
 
 
 def preflight(args):
-    prepare(args, sys.stdin.buffer.read())
+    prepare(args, None)
     return 0
 
 
 def prepare(args, raw):
+    request = policy.parse(bounded_input(raw))
     directory = args.directory
     scope = dict(repository=worktree(directory), base_ref=args.ref, base=args.base,
                  head=args.head, run_id=args.run, profile=args.profile,
@@ -141,7 +155,6 @@ def prepare(args, raw):
     common = Path(git("rev-parse", "--git-common-dir"))
     current = run_authority(common / "forgeward-gate-runs" / args.head)
     require(current == args.run, "superseded gate run")
-    request = policy.parse(raw)
     versions = rubrics()
     plan = policy.make_plan(scope, request, versions)
     if args.previous:
@@ -176,15 +189,18 @@ def persist(directory, report):
 def finish(args, raw=None, transport_error=None):
     directory = args.directory
     require(policy.OID.fullmatch(args.head), "expected frozen head id")
-    report = dict(schema=policy.SCHEMA, plan=None, plan_id=args.plan_id, workspace="unchecked",
+    plan_id = args.plan_id if policy.SHA256.fullmatch(args.plan_id) else "unavailable"
+    report = dict(schema=policy.SCHEMA, plan=None, plan_id=plan_id, workspace="unchecked",
                   evidence=None, evidence_decision=None, decision="ERROR", reviewers=[],
                   reasons=[], authorized=False, marker=None)
     writable = False
     success = False
     try:
+        input_error = None
         try:
-            if raw is None:
-                raw = sys.stdin.buffer.read()
+            raw = bounded_input(raw)
+        except ValueError as exc:
+            input_error = str(exc)
         except OSError:
             raw = b""
         # Always check once, including missing/bad input and cancellation. Never
@@ -207,6 +223,7 @@ def finish(args, raw=None, transport_error=None):
             workspace = "unchecked"
             snapshot_error = str(exc)
         try:
+            require(input_error is None, input_error)
             evidence = policy.parse(raw)
             if not isinstance(evidence, dict) or evidence.get("plan_id") != args.plan_id:
                 # Never archive unrelated client JSON as evidence for this run.
@@ -218,7 +235,7 @@ def finish(args, raw=None, transport_error=None):
 
         for diagnostic in (guard_error, snapshot_error):
             if diagnostic:
-                report["reasons"].append(diagnostic)
+                report["reasons"].append(safe_diagnostic(diagnostic))
         if transport_error:
             report["decision"] = "ERROR"
         if report["decision"] == "PASS":
@@ -234,11 +251,11 @@ def finish(args, raw=None, transport_error=None):
             success = True
     except (OSError, ValueError, RecursionError, KeyboardInterrupt) as exc:
         report.update(decision="ERROR", authorized=False, marker=None)
-        report["reasons"].append(str(exc) or "Interrupted during finalization")
+        report["reasons"].append(safe_diagnostic(str(exc)) or "Interrupted during finalization")
     finally:
         if not success:
             if transport_error:
-                report["reasons"].append(transport_error)
+                report["reasons"].append(safe_diagnostic(transport_error))
             try:
                 revoked = helper("write-marker", "--revoke", args.head) == 0
             except (OSError, ValueError):
@@ -380,7 +397,7 @@ def main():
         return {"preflight": preflight, "finish": finish, "verify": offline, "assess": offline}[args.action](args)
     except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError) as exc:
         # Keep diagnostics readable through native Windows stderr code pages.
-        print("forgeward gate ERROR - {}".format(ascii(str(exc))), file=sys.stderr)
+        print("forgeward gate ERROR - {}".format(ascii(safe_diagnostic(str(exc)))), file=sys.stderr)
         return 2
 
 

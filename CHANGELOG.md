@@ -8,10 +8,10 @@
   explicit request, and a Claude Code handoff to gstack's `/ship` requires
   authorization for that workflow.
 - Added an opt-in, operator-run [local host](docs/conformance.md#local-host).
-  The host manages the run, snapshot, verification and marker. It can make
-  two billable CLI invocations for scope and independent review evidence.
-- Added an opt-in `--host` calibration mode with separate history. A
-  nonzero review process cannot certify even if it returns passing JSON.
+  The host manages the run, snapshot, verification and marker. The operator
+  relays scope and evidence from an authorized session.
+- Added an opt-in `--host` calibration mode with separate history. Neither
+  helper starts paid sessions or saves raw client transcripts.
   Interrupted final reporting withdraws the marker on handled failures.
 - Install the entire plugin for direct gate usage or the optional host.
   The ship-blocking diagnostics now point to the in-chat gate. Required

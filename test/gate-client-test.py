@@ -1,12 +1,13 @@
-"""Exercise CLI transport and phase prompts without launching providers."""
+"""Exercise the local exchange and phase prompts without launching providers."""
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -16,11 +17,7 @@ SPEC.loader.exec_module(client)
 
 SCOPE = dict(repository="/work/space; répo", base_ref="origin/main", base="a" * 40,
              head="b" * 40, profile="standard")
-COMMANDS = {
-    "claude": ["claude", "--no-session-persistence", "--plugin-dir", str(ROOT),
-               "--disallowedTools", "Edit,Write,NotebookEdit", "--print"],
-    "codex": ["codex", "exec", "--ephemeral", "--sandbox", "read-only", "--color", "never", "-"],
-}
+RUNTIMES = ("claude", "codex")
 
 
 def review_request(runtime):
@@ -31,37 +28,72 @@ def review_request(runtime):
 
 
 class Client(unittest.TestCase):
-    def test_exact_argv_and_stdin_for_each_runtime_and_phase(self):
-        for runtime, argv in COMMANDS.items():
+    def exchange(self, raw, runtime="codex", phase="scope", payload=SCOPE):
+        stdin = io.BytesIO(raw)
+        source = Mock(wraps=stdin)
+        stdout = io.BytesIO()
+        output = Mock(wraps=stdout)
+
+        def readline(size):
+            output.flush.assert_called_once_with()
+            self.assertIn(b"--- END FORGEWARD REQUEST ---\n", stdout.getvalue())
+            return stdin.readline(size)
+
+        source.readline.side_effect = readline
+        with patch.object(client.sys, "stdin", buffer=source), patch.object(client.sys, "stdout", buffer=output), \
+                patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected subprocess")) as spawn, \
+                patch.object(os, "system", side_effect=AssertionError("unexpected shell")) as shell:
+            result = client.call(runtime, phase, payload)
+        output.flush.assert_called_once_with()
+        source.readline.assert_called_once_with(client.RESPONSE_LIMIT + 1)
+        spawn.assert_not_called()
+        shell.assert_not_called()
+        return result, stdout.getvalue().decode("utf-8"), source
+
+    def test_exchange_for_each_runtime_and_phase(self):
+        for runtime in RUNTIMES:
             for phase, payload in (("scope", SCOPE), ("review", review_request(runtime))):
                 with self.subTest(runtime=runtime, phase=phase), patch.dict(
-                        os.environ, {"FORGEWARD_ARTIFACT_ROOT": "/private/host", "PATH": "/client"},
-                        clear=True), patch.object(client.subprocess, "run") as run:
-                    raw = b'{"evidence":"unchanged"}\r\n'
-                    run.return_value = subprocess.CompletedProcess(argv, 0, stdout=raw)
-                    self.assertEqual(client.call(runtime, phase, payload), (0, raw))
-                    run.assert_called_once_with(argv, cwd=payload["repository"],
-                                                input=client.prompt(runtime, phase, payload).encode("utf-8"),
-                                                env={"PATH": "/client"}, stdout=subprocess.PIPE,
-                                                stderr=subprocess.DEVNULL)
-                    self.assertEqual(os.environ["FORGEWARD_ARTIFACT_ROOT"], "/private/host")
+                        os.environ, {"FORGEWARD_ARTIFACT_ROOT": "/private/host"}):
+                    raw = '{"evidence":"réponse privée"}\r\n'.encode("utf-8")
+                    following = b'{"second":true}\n'
+                    result, output, source = self.exchange(raw + following, runtime, phase, payload)
+                    self.assertEqual(result, (0, raw))
+                    self.assertEqual(source.read(), following)
+                    self.assertIn("{} request for {}".format(phase, runtime), output)
+                    request = output.split("--- BEGIN FORGEWARD REQUEST ---\n", 1)[1]
+                    request = request.split("--- END FORGEWARD REQUEST ---\n", 1)[0]
+                    self.assertEqual(request, client.prompt(runtime, phase, payload))
+                    self.assertIn("exactly one physical UTF-8 JSON line, without prose or fences", request)
+                    self.assertIn("Use JSON escapes for line breaks within strings", request)
+                    self.assertIn("at most 1 MiB,\nincluding its terminating newline", request)
+                    self.assertEqual("Load the native Forgeward plugin" in output, runtime == "claude")
+                    self.assertNotIn("réponse privée", output)
+                    self.assertNotIn("/private/host", output)
 
-    def test_nonzero_exit_and_raw_bytes_without_retry(self):
-        for runtime, argv in COMMANDS.items():
-            with self.subTest(runtime=runtime), patch.object(client.subprocess, "run") as run:
-                raw = b"unparsed \x80\xff\r\n"
-                run.return_value = subprocess.CompletedProcess(argv, 7, stdout=raw)
-                self.assertEqual(client.call(runtime, "scope", SCOPE), (7, raw))
-                self.assertEqual(run.call_count, 1)
+    def test_bounded_line_rejects_bad_input_without_retry_or_echo(self):
+        prefix = b'{"label":"'
+        suffix = b'"}\n'
+        at_limit = prefix + b"x" * (client.RESPONSE_LIMIT - len(prefix) - len(suffix)) + suffix
+        self.assertEqual(self.exchange(at_limit)[0], (0, at_limit))
+        for raw in (b"", b'{"label":"do not echo"}', b'{"label":"do not echo \xff"}\n',
+                    b" " + at_limit):
+            with self.subTest(size=len(raw)):
+                result, output, _ = self.exchange(raw)
+                self.assertEqual(result, (1, b""))
+                self.assertNotIn("do not echo", output)
 
-    def test_spawn_error_reaches_host_without_retry(self):
-        with patch.object(client.subprocess, "run", side_effect=FileNotFoundError("provider missing")) as run:
-            with self.assertRaisesRegex(FileNotFoundError, "provider missing"):
+    def test_read_error_reaches_host_without_retry(self):
+        source = Mock()
+        source.readline.side_effect = OSError("input closed")
+        with patch.object(client.sys, "stdin", buffer=source), \
+                patch.object(client.sys, "stdout", buffer=io.BytesIO()):
+            with self.assertRaisesRegex(OSError, "input closed"):
                 client.call("codex", "review", review_request("codex"))
-            self.assertEqual(run.call_count, 1)
+        source.readline.assert_called_once_with(client.RESPONSE_LIMIT + 1)
 
     def test_phase_prompts_include_only_supplied_request(self):
-        for runtime in COMMANDS:
+        for runtime in RUNTIMES:
             for phase, payload in (("scope", SCOPE), ("review", review_request(runtime))):
                 with self.subTest(runtime=runtime, phase=phase):
                     prompt = client.prompt(runtime, phase, payload)

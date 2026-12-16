@@ -174,11 +174,32 @@ class Lifecycle(unittest.TestCase):
         fixtures.review(evidence, name).update(
             state="unavailable", reason="mandatory source unavailable",
             output=fixtures.returned_output(plan, name, verdict=None, completed=checks[:-1]))
-        self.finish((directory, plan), "UNAVAILABLE", json.dumps(evidence).encode())
+        report, _ = self.finish((directory, plan), "UNAVAILABLE", json.dumps(evidence).encode())
+        raw = (directory / "report.json").read_bytes()
+        cmd = GATE + ["verify", report["plan_id"], hashlib.sha256(raw).hexdigest()]
+        self.assertIn("Recomputed evidence decision — UNAVAILABLE", self.call(cmd, raw, 1)[0])
         again = self.start(*fixtures.LAUNCHES[1], previous=directory / "report.json")
         self.assertEqual([k for k, v in again[1]["capabilities"].items()
                           if v["state"] == "unavailable"], checks[-1:])
         self.finish(again, "UNAVAILABLE")
+
+    def test_persisted_malformed_envelope_retains_only_safe_results(self):
+        directory, plan = self.start(*fixtures.LAUNCHES[0])
+        evidence = fixtures.all_pass(plan)
+        forbidden = "-----BEGIN PRIVATE KEY-----"
+        evidence["unexpected"] = forbidden
+        fixtures.review(evidence, "testing")["output"] = fixtures.returned_output(
+            plan, "testing", verdict="FAIL", findings=[fixtures.finding("High")])
+        report, err = self.finish((directory, plan), "FAIL", json.dumps(evidence).encode())
+        self.assertIn("invalid evidence fields", report["reasons"])
+        self.assertIn("testing reported a Critical or High finding", report["reasons"])
+        self.assertIsNone(report["evidence"])
+        self.assertNotIn(forbidden, err)
+        for name in ("report.json", "report.txt"):
+            self.assertNotIn(forbidden.encode(), (directory / name).read_bytes())
+        raw = (directory / "report.json").read_bytes()
+        cmd = GATE + ["verify", report["plan_id"], hashlib.sha256(raw).hexdigest()]
+        self.assertIn("report disagrees with recomputed evidence", self.call(cmd, raw, 2)[1])
 
     def test_workspace_and_supersession_fail_closed(self):
         for config in fixtures.LAUNCHES:

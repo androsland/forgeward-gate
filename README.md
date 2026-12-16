@@ -69,7 +69,9 @@ keeps client failures separate from measured verdicts.
 
 An authorized operator can opt into the
 [independent local host](docs/conformance.md#local-host) from a trusted shell.
-A host run can make two billable CLI invocations.
+The host can exchange two JSON responses with a session you control.
+Neither helper starts a billable client session. Reviews in an existing
+session still count toward that account's usage.
 
 For an additional pre-publication check, `forgeward-gate.py assure`
 validates an independently approved report and the current checkout,

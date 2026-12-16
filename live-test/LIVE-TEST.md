@@ -1,8 +1,8 @@
 # forgeward gate — live-install verification kit
 
-For a remote-free standard gate on both real CLIs, see the
-[opt-in conformance runner](../docs/conformance.md). It stops at
-finalization and records observed results separately from CLI exit codes.
+For a remote-free standard gate in either client, see the
+[opt-in conformance runner](../docs/conformance.md). It hands the test
+to your session and verifies the result separately from the reported status.
 The interactive tests below cover installed hooks and handoff.
 
 This is the test the automated proof could **not** run: confirming Claude Code actually

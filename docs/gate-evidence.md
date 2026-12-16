@@ -174,6 +174,23 @@ Run outcomes are `finished`, `launch-failed` and `cancelled`. Capture all
 available final replies even during teardown. The client never supplies
 the local workspace result.
 
+### Input and retention limits
+
+Keep the preflight request and result envelope each within 1 MiB,
+including the line ending. The host also limits notes and selection
+diagnostics to 16 KiB each and the live catalog to 64 KiB. Keep
+individual reviewer responses within 128 KiB. Withhold an unsafe or
+oversized response and record why. Never cut a result down to its
+verdict to fit.
+
+The evaluator checks the entire submitted text before retaining the
+structured statement and verdict. Introductory prose is omitted from
+the durable report. Include all findings and limitations in the structured
+statement. The evaluator screens for obvious sensitive content. It cannot
+identify every private value, so reviewers must redact at the source.
+Rejected envelopes can leave safe findings and diagnostics without enough
+evidence for offline replay. A non-replayable report cannot serve as proof.
+
 ## Decision and authorization
 
 The first applicable row determines the evidence decision. All valid
@@ -195,9 +212,10 @@ evidence. Invalid plan or local I/O errors can preclude evaluation and
 leave only a diagnostic. The adapter checks the workspace once even on
 cancellation. Only a local PASS invokes the unchanged writer. Success
 yields STANDARD_PASS for standard or PASS for full. A writer or revocation
-failure is ERROR. Every non-success attempts another frozen-head revoke,
+failure is ERROR. After the snapshot every non-success attempts another frozen-head revoke,
 which can also supersede a concurrent run. Inability to revoke means
-an older marker may still stand. An interrupted or unfinalized run cannot
+an older marker may still stand. A setup failure after initial revocation
+and before the snapshot leaves that revocation in force. An interrupted or unfinalized run cannot
 be resumed by editing artifacts. Start a fresh run.
 
 `report.txt` summarizes blockers, lesser findings, missing coverage and

@@ -22,63 +22,106 @@ spec.loader.exec_module(gate)
 policy = gate.policy
 require = policy.require
 CASE = "garden-docs/1"
+CONTEXT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+SEMVER = (rb"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+          rb"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+CLI_VERSION = {
+    "claude": SEMVER + rb"(?: \(Claude Code\))?",
+    "codex": rb"(?:codex-cli )?" + SEMVER,
+}
 
 
-def command(runtime, artifacts, plugin):
-    prompt = (
+class ConformanceStop(ValueError):
+    """A fixed harness diagnostic safe to include in a sample."""
+
+
+def check(condition, reason):
+    if not condition:
+        raise ConformanceStop(reason)
+
+
+def handoff(runtime, scope, artifacts, plugin):
+    gate.emit(
+        "Use an existing authorized {runtime} session in the disposable fixture at\n"
+        "{repository}\n\n"
         "Run exactly one Forgeward standard gate on this synthetic documentation-only "
         "Git fixture, through finalization only. No ship handoff, publication, edits to "
         "tracked files, new remotes, installations, permission changes or retries. "
         "Do not request additional privileges. Keep the normal sandbox and policies. "
-        "Use the actual independent reviewer and actual evidence. Respect all restrictions. "
-        "If a step cannot run, follow the gate failure path. For the artifact-dir command "
-        "set FORGEWARD_ARTIFACT_ROOT to this exact private path: " + str(artifacts) + ". "
-        "If no report was produced, finish with one line CONFORMANCE_STOP followed by a "
-        "space and one of skill, permission, launch, setup, transfer, other. "
+        "Use the actual independent reviewer and actual evidence. "
+        "If a step cannot run, follow the gate failure path.\n\n"
+        "Fixture branch {branch} at {head}, base {base_ref} at {base}.\n"
+        "Clear inherited GIT_* overrides. Use GIT_CONFIG_GLOBAL={devnull}, "
+        "GIT_CONFIG_NOSYSTEM=1 and GIT_ATTR_NOSYSTEM=1 for fixture commands.\n"
+        "Set FORGEWARD_ARTIFACT_ROOT for the artifact-dir command to\n"
+        "{artifacts}\n"
+        "Use only the staged plugin rooted at\n{plugin}\n"
+        "Read and follow this gate skill with --standard\n{skill}\n\n"
+        "After the session returns, enter one line with the observed exit code (0–255). "
+        "Enter 0 only after normal completion. If the run could not complete, you may enter "
+        "CONFORMANCE_STOP followed by a space and one of skill, permission, launch, setup, "
+        "transfer, other."
+        .format(runtime=runtime, devnull=os.devnull, artifacts=artifacts, plugin=plugin,
+                skill=plugin / "skills/gate/SKILL.md", **scope)
     )
-    if runtime == "claude":
-        return ["claude", "--no-session-persistence", "--plugin-dir", str(plugin),
-                "--print", prompt + "Use the session plugin forgeward:gate --standard "
-                "from " + str(plugin) + ". Stop if a different installation is selected."]
-    return ["codex", "exec", "--ephemeral", "--color", "never", prompt +
-            "This is a development checkout test. Read the local gate skill at this exact "
-            "operator-supplied path and follow it with --standard, deriving the plugin root "
-            "from that path. Do not select any other installed version. " +
-            str(plugin / "skills/gate/SKILL.md")]
+    line = sys.stdin.buffer.readline(65)
+    if not line:
+        raise ConformanceStop("operator response missing")
+    stop = re.fullmatch(rb"CONFORMANCE_STOP (skill|permission|launch|setup|transfer|other)\r?\n", line)
+    if stop:
+        raise ConformanceStop("operator reported " + stop[1].decode("ascii"))
+    check(re.fullmatch(rb"[0-9]{1,3}\r?\n", line) and int(line) <= 255,
+          "invalid operator response")
+    return int(line)
+
+
+def cli_version(runtime, work, env):
+    with subprocess.Popen([runtime, "--version"], env=env, cwd=work, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        try:
+            data = process.stdout.read(131)
+            version = re.fullmatch(rb"(" + CLI_VERSION[runtime] + rb")(?:\r?\n)?", data)
+            check(version and len(version[1]) <= 128, "invalid CLI version")
+            check(process.wait() == 0, "CLI version check failed")
+        finally:
+            if process.poll() is None:
+                process.kill()
+    return version[1].decode("ascii")
 
 
 def inspect(root, scope, runtime):
     """Recompute the evidence. Never take success from an assistant's message."""
     work = Path(scope["repository"])
-    require(work == (root / "work").resolve(), "fixture moved")
-    require(gate.git("rev-parse", "--abbrev-ref", "HEAD") == scope["branch"] and
-            gate.git("rev-parse", "HEAD") == scope["head"] and
-            gate.git("rev-parse", "main") == scope["base"] and
-            not gate.git("remote") and not gate.git("status", "--porcelain"),
-            "fixture changed or remote added")
+    check(work == (root / "work").resolve(), "fixture moved")
+    check(gate.git("rev-parse", "--abbrev-ref", "HEAD") == scope["branch"] and
+          gate.git("rev-parse", "HEAD") == scope["head"] and
+          gate.git("rev-parse", "main") == scope["base"] and
+          not gate.git("remote") and not gate.git("status", "--porcelain"),
+          "fixture changed or remote added")
     paths = list((root / "artifacts").glob("forgeward-artifacts/*/run.*/report.json"))
-    require(len(paths) == 1, "expected one final report, found {}".format(len(paths)))
+    check(len(paths) == 1, "expected one final report, found {}".format(len(paths)))
     path = paths[0]
-    require(root in path.resolve().parents and path.resolve() == path, "unexpected artifact path")
+    check(root in path.resolve().parents and path.resolve() == path, "unexpected artifact path")
     saved = policy.parse(path.read_bytes())
     directory = path.parent
     plan = policy.validate_plan(policy.parse((directory / "plan.json").read_bytes()), gate.rubrics())
-    require(all(plan[key] == scope[key] for key in ("repository", "head", "base", "base_ref"))
-            and plan["profile"] == "standard" and plan["request"]["runtime"] == runtime,
-            "wrong fixture, profile or runtime")
-    require(plan["snapshot"] == gate.snapshot(directory, scope["head"]), "wrong snapshot")
+    check(all(plan[key] == scope[key] for key in ("repository", "head", "base", "base_ref"))
+          and plan["profile"] == "standard" and plan["request"]["runtime"] == runtime,
+          "wrong fixture, profile or runtime")
+    check(plan["snapshot"] == gate.snapshot(directory, scope["head"]), "wrong snapshot")
     result = gate.recompute(saved, policy.digest(plan))
     current = work / ".git/forgeward-gate-runs" / scope["head"]
     if saved["authorized"]:
         marker = gate.observe(plan)
     else:
         replacement = gate.run_authority(current)
-        require(not (work / ".git/forgeward-gate-markers/sample.json").exists() and
-                policy.OID.fullmatch(replacement) and len(replacement) == len(plan["run_id"])
-                and replacement != plan["run_id"], "missing terminal revocation")
+        check(not (work / ".git/forgeward-gate-markers/sample.json").exists() and
+              policy.OID.fullmatch(replacement) and len(replacement) == len(plan["run_id"])
+              and replacement != plan["run_id"], "missing terminal revocation")
         marker = None
     outcomes = {}
     rows = result["reviewers"]
+    receipts = result["evidence"]["receipts"] if result["evidence"] is not None else {}
     agents = [r["agent_id"] for r in rows]
     unique = len(set(agents)) == len(rows) == len(plan["required"])
 
@@ -91,9 +134,10 @@ def inspect(root, scope, runtime):
     for key, obs in plan["capabilities"].items():
         if key == "launch":
             measured = unique and all(agents) and all(
-                all(receipt[key] is None or receipt[key] == plan["requested"][key]
+                name in receipts and
+                all(receipts[name][key] is None or receipts[name][key] == plan["requested"][key]
                     for key in ("model", "effort"))
-                for receipt in (saved["evidence"]["receipts"][name] for name in plan["required"]))
+                for name in plan["required"])
         elif key == "read":
             measured = all(covered(row) for row in rows)
         else:
@@ -106,17 +150,8 @@ def inspect(root, scope, runtime):
                            for r in result["reviewers"]])
 
 
-def stop_reason(output):
-    # Whitelist diagnostics only. Never copy CLI transcripts into the matrix.
-    lines = output.rstrip().splitlines()
-    if lines and re.fullmatch(b"CONFORMANCE_STOP (skill|permission|launch|setup|transfer|other)", lines[-1]):
-        return "client declared " + lines[-1].decode().split()[-1]
-    if output.startswith(b"Claude Code can't use your Claude subscription"):
-        return "client reported subscription unavailable"
-    return None
-
-
 def run(runtime, context, host=False):
+    require(CONTEXT.fullmatch(context), "invalid context label")
     root = Path(tempfile.mkdtemp(prefix="forgeward-live-")).resolve()
     gate.emit("Private session directory — " + root.as_posix())
     artifacts = root / "artifacts"
@@ -140,29 +175,25 @@ def run(runtime, context, host=False):
     overrides = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
     os.environ.update({k: v for k, v in env.items() if k.startswith("GIT_")})
     try:
-        version = subprocess.check_output([runtime, "--version"], env=env, cwd=scope["repository"],
-                                          stderr=subprocess.DEVNULL).decode().strip()
-        require(bool(version), "no CLI version")
-        sample["version"] = version
+        failure = "could not read CLI version"
+        sample["version"] = cli_version(runtime, scope["repository"], env)
         if host:
+            failure = "could not run staged host"
             argv = [sys.executable, "-I", "-S", "-B", str(plugin / "scripts/forgeward-host.py"),
                     runtime, "--profile", "standard"]
+            sample["exit"] = subprocess.call(argv, env=env, cwd=scope["repository"])
         else:
-            argv = command(runtime, artifacts, plugin)
-        with (root / "stdout").open("xb") as out, (root / "stderr").open("xb") as err:
-            sample["exit"] = subprocess.call(argv, env=env,
-                                             cwd=scope["repository"], stdin=subprocess.DEVNULL,
-                                             stdout=out, stderr=err)
+            failure = "could not read operator response"
+            sample["exit"] = handoff(runtime, scope, artifacts, plugin)
+        failure = "could not verify final evidence"
         os.chdir(scope["repository"])
         sample["observation"] = inspect(root, scope, runtime)
     except KeyboardInterrupt:
         sample["stop"] = "operator interrupted client, reviewer stops unconfirmed"
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+    except ConformanceStop as exc:
         sample["stop"] = str(exc)
-        if (root / "stdout").is_file():
-            reason = stop_reason((root / "stdout").read_bytes())
-            if reason:
-                sample["stop"] += " / " + reason
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        sample["stop"] = failure
     finally:
         os.chdir(str(previous))
         for name in env:
@@ -247,8 +278,8 @@ def main():
     sub = parser.add_subparsers(dest="action")
     live = sub.add_parser("run", allow_abbrev=False)
     live.add_argument("runtime", choices=("claude", "codex"))
-    live.add_argument("--context", required=True, help="non-sensitive permission/environment label")
-    live.add_argument("--live", action="store_true", required=True, help="consume configured account usage")
+    live.add_argument("--context", required=True, help="short non-sensitive permission/environment label")
+    live.add_argument("--live", action="store_true", required=True, help="prepare an operator-run calibration")
     live.add_argument("--host", action="store_true")
     summary = sub.add_parser("matrix")
     summary.add_argument("samples", type=Path, nargs="+")
@@ -256,6 +287,9 @@ def main():
     summary.add_argument("--host", action="store_true")
     args = parser.parse_args()
     if args.action == "run":
+        if not CONTEXT.fullmatch(args.context):
+            live.error("context must be 1–64 ASCII letters, digits, periods, underscores or hyphens, "
+                       "starting with a letter or digit")
         return run(args.runtime, args.context, host=args.host)
     if args.action == "matrix":
         gate.emit(gate.encoded(matrix(args.samples, args.match, host=args.host)).decode())

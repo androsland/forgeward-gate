@@ -1,7 +1,9 @@
+from argparse import Namespace
 import importlib.util
 import json
 from pathlib import Path
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,6 +12,11 @@ SPEC = importlib.util.spec_from_file_location(
 )
 policy = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(policy)
+GATE_SPEC = importlib.util.spec_from_file_location(
+    "forgeward_gate", str(ROOT / "scripts/forgeward-gate.py")
+)
+gate = importlib.util.module_from_spec(GATE_SPEC)
+GATE_SPEC.loader.exec_module(gate)
 
 LAUNCHES = (("claude", "sonnet"), ("codex", "gpt-6.2-sol"))
 RUBRICS = {
@@ -352,15 +359,163 @@ class GateParityTest(unittest.TestCase):
         def transported(plan):
             evidence = all_pass(plan)
             item = review(evidence, "testing")
-            item["output"] = "Forgeward gate review of `$example` and O'Brien.\n" + item["output"]
+            original = item["output"].replace("\n", "\r\n") + "\r\n"
+            item["output"] = "Forgeward gate review of `$example` and O'Brien.\n" + original
             payload = json.dumps(evidence)
             for char in ("`", "$", "'"):
                 payload = payload.replace(char, "\\u%04x" % ord(char))
             recovered = policy.parse(payload.encode())
             self.assertEqual(evidence, recovered)
+            report = policy.evaluate(plan, recovered, workspace="clean")
+            self.assertEqual(review(report["evidence"], "testing")["output"], original)
+            self.assertEqual(policy.evaluate(plan, report["evidence"], workspace="clean"), report)
             return recovered
 
         self.assert_parity("PASS", evidence_for=transported)
+
+    def test_rejected_fields_are_not_retained_and_peer_blockers_survive(self):
+        private = "-----BEGIN PRIVATE KEY-----"
+        for defect, diagnostic in (
+            ("envelope", "invalid evidence fields"),
+            ("receipt", "invalid launch receipt"),
+            ("row", "invalid result fields"),
+            ("statement", "invalid review fields"),
+            ("finding", "invalid issue"),
+            ("limitation", "invalid limitation"),
+            ("reason", "invalid run reason"),
+            ("oversize", "invalid output"),
+        ):
+            def contaminated(plan):
+                evidence = all_pass(plan)
+                item = review(evidence, "testing")
+                if defect == "envelope":
+                    evidence["unexpected"] = private
+                elif defect == "receipt":
+                    evidence["receipts"]["testing"]["unexpected"] = private
+                elif defect == "row":
+                    item["unexpected"] = private
+                elif defect == "statement":
+                    item["output"] = returned_output(plan, "testing", unexpected=private).replace(
+                        private, r"\u002d" + private[1:])
+                elif defect in ("finding", "limitation"):
+                    bad = "password=synthetic-fixture-private"
+                    updates = (dict(findings=[dict(finding("Medium"), issue=bad)]) if defect == "finding"
+                               else dict(limitations=[bad]))
+                    item["output"] = returned_output(plan, "testing", **updates).replace(
+                        bad, r"\u0070" + bad[1:])
+                elif defect == "reason":
+                    evidence["reason"] = private
+                else:
+                    item["output"] = "oversize-preamble" + "é" * (policy.MAX_TEXT_BYTES // 2) + item["output"]
+                review(evidence, "maintainability")["output"] = returned_output(
+                    plan, "maintainability", verdict="FAIL", findings=[finding("High")])
+                return evidence
+
+            with self.subTest(defect=defect):
+                for result in self.assert_parity("FAIL", (diagnostic, "maintainability.*high"), contaminated):
+                    self.assertIsNone(result["evidence"])
+                    retained = json.dumps(result)
+                    for rejected in (private, "synthetic-fixture-private", "oversize-preamble"):
+                        self.assertNotIn(rejected, retained)
+                    self.assertIn(finding("High"), [f for row in result["reviewers"] for f in row["findings"]])
+
+    def test_safe_scope_text_and_prohibited_data(self):
+        safe = (
+            "/tmp/Forgeward gate café/src/token:42",
+            r"C:\Windows Worktree\auth\passwords.txt",
+            "References @scope/package and fixture@example.invalid.\r\n\t",
+        )
+        for path in safe:
+            self.assertTrue(policy.safe_text(path))
+            self.assert_parity("PASS", scope_updates={"repository": path})
+        for rejected in (
+            "nested\x1b[31m",
+            "misleading\u202e",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "Authorization: Bearer synthetic-fixture-token",
+            'API_TOKEN = "synthetic-fixture-token"',
+            "owner@personal.examplecorp.com",
+            "é" * (policy.MAX_TEXT_BYTES // 2 + 1),
+        ):
+            with self.subTest(rejected=rejected[:50]):
+                self.assertFalse(policy.safe_text(rejected))
+                with self.assertRaisesRegex(ValueError, "invalid repository"):
+                    make_plan(*LAUNCHES[0], scope_updates={"repository": rejected})
+                with self.assertRaisesRegex(ValueError, "invalid capability reason"):
+                    make_plan(*LAUNCHES[0], request_updates={"capabilities": {
+                        "read": dict(state="unavailable", reason=rejected)}})
+
+    def test_unsafe_preamble_or_sibling_finding_preserves_safe_blockers(self):
+        leaked = "password=synthetic-fixture-private"
+        for preamble in (True, False):
+            def contaminated(plan):
+                evidence = all_pass(plan)
+                findings = [finding("High")]
+                if not preamble:
+                    findings.insert(0, dict(finding("Medium"), issue=leaked))
+                output = returned_output(plan, "testing", verdict="FAIL", findings=findings)
+                review(evidence, "testing")["output"] = leaked + "\n" + output if preamble else output
+                return evidence
+
+            with self.subTest(preamble=preamble):
+                for report in self.assert_parity("FAIL", ("testing.*high", "invalid output"), contaminated):
+                    self.assertIsNone(report["evidence"])
+                    self.assertNotIn(leaked, json.dumps(report))
+                    testing = next(row for row in report["reviewers"] if row["reviewer"] == "testing")
+                    self.assertEqual(testing["findings"], [finding("High")])
+
+    def test_finish_input_size_limit_still_checks_workspace_and_revokes(self):
+        plan = make_plan(*LAUNCHES[0])
+        args = Namespace(directory=Path("/example-run"), head=plan["head"], plan_id=policy.digest(plan))
+        valid = gate.encoded(all_pass(plan))
+        over_limit = valid + b" " * (gate.MAX_INPUT_BYTES + 1 - len(valid))
+        for from_stdin in (True, False):
+            with self.subTest(from_stdin=from_stdin):
+                stream = mock.Mock()
+                stream.buffer.read.return_value = over_limit
+                with mock.patch.object(gate.sys, "stdin", stream), \
+                        mock.patch.object(gate, "load_plan", return_value=plan), \
+                        mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
+                        mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
+                        mock.patch.object(gate, "helper", side_effect=[0, 0]) as helper, \
+                        mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist, \
+                        mock.patch.object(gate, "emit"):
+                    self.assertEqual(gate.finish(args, None if from_stdin else over_limit), 1)
+                self.assertEqual(helper.call_args_list, [
+                    mock.call("workspace-guard", "check", (args.directory / "snapshot").as_posix()),
+                    mock.call("write-marker", "--revoke", args.head),
+                ])
+                report = persist.call_args[0][1]
+                self.assertIn("input exceeds 1 MiB", report["reasons"])
+                self.assertIsNone(report["evidence"])
+                self.assertFalse(report["authorized"])
+                if from_stdin:
+                    stream.buffer.read.assert_called_once_with(gate.MAX_INPUT_BYTES + 1)
+                else:
+                    stream.buffer.read.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "input exceeds 1 MiB"):
+            gate.prepare(None, over_limit)
+
+    def test_failed_terminal_revoke_reports_earlier_pass_risk(self):
+        plan = make_plan(*LAUNCHES[0])
+        args = Namespace(directory=Path("/example-run"), head=plan["head"], plan_id=policy.digest(plan))
+        raw = gate.encoded(without_review("testing")(plan))
+        with mock.patch.object(gate, "load_plan", return_value=plan), \
+                mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
+                mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
+                mock.patch.object(gate, "helper", side_effect=[0, OSError()]) as helper, \
+                mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist, \
+                mock.patch.object(gate, "emit"), mock.patch.object(gate.sys, "stderr") as stderr:
+            self.assertEqual(gate.finish(args, raw), 1)
+        helper.assert_called_with("write-marker", "--revoke", args.head)
+        report = persist.call_args[0][1]
+        self.assertEqual(report["decision"], "ERROR")
+        self.assertEqual(report["evidence_decision"], "INCOMPLETE")
+        self.assertIsNone(report["marker"])
+        self.assertFalse(report["authorized"])
+        warning = "Revocation failed. An earlier PASS may still authorize a push."
+        self.assertIn(warning, report["reasons"])
+        stderr.write.assert_any_call(warning)
 
     def test_codex_matches_the_stable_model_resolver(self):
         for model in ("gpt-6-preview", "gpt-6-beta", "gpt-latest", "gpt-6-sol-preview"):

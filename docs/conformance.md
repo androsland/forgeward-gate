@@ -39,53 +39,53 @@ can supply the existing [model policy](../scripts/forgeward-codex-reviewers.md) 
 `--reviewers '{"model":"gpt-6.2-sol"}'`. Selection still depends on the
 actual catalog. Do not copy model settings or plan IDs from prior sessions.
 
-1. The host detects the publish boundary and freezes both commits. Empty
-   or unresolved ranges stop before revocation. A real run supersedes any
-   previous authorization for that head **before calling a client**, even
-   if the account is unavailable. The host creates a private directory,
-   takes the guard snapshot and retains its digest.
-2. The first client invocation classifies the frozen diff, records scope
-   limitations and reports capabilities. The host selects the runtime,
-   profile and model. For Codex it applies the existing resolver to the
-   client’s live catalog. Missing or malformed input grants no credit.
-   Scope disclosures are kept in `scope.json` beside `plan.json`.
+The host runs no provider CLI. Use an existing authorized client session
+in the same checkout with read-only permissions. Claude Code needs the
+matching native plugin loaded. Confirm the paths before sharing prompts.
+They identify your installation and checkout and can include a local
+user name. The host can neither set client permissions nor enforce
+spending limits inside your session. Normal account usage still applies.
+
+1. The host freezes the commits. Empty or unresolved ranges stop before
+   revocation. A real run supersedes prior authorization for the head
+   before requesting scope. It creates a private directory and snapshot.
+2. Relay only the delimited scope request to the session. Return its
+   exact response to the host on standard input as one UTF-8 JSON line.
+   Keep the host's private run directory out of the conversation. The
+   host applies the profile and resolves Codex settings against the live
+   catalog in the response. Scope disclosures go in `scope.json`.
 3. Review the printed preflight. Unknown capabilities can proceed.
    Known denials stop dispatch unless you explicitly add `--partial`.
    Partial mode omits only reviewers with denied work. A global launch or
    read denial stops all dispatch. The original plan still requires all
    selected reviewers. A trusted prior report can be passed as
    `--previous /absolute/path/report.json` for negative hints.
-4. The second invocation receives the frozen range, settings, plan ID,
-   permitted reviewers and scope notes. It must dispatch actual independent
-   reviewers and return their evidence via stdout. Each of the two CLI invocations
-   can incur charges. A lost capability or conflicting setting blocks certification.
-5. The same finalizer as the direct gate checks the workspace, evaluates
-   the evidence and alone calls the writer. Nonzero review process status
-   with valid evidence preserves the findings and forces ERROR. No client
-   command, aggregate decision or workspace claim is executed or trusted.
-   The host prints the report location and digest. Require exit zero and
-   the expected authorized marker tier. Nonzero means no certified result
-   from this invocation. Read any revocation diagnostics before relying on
-   earlier results. An interruption can leave reviewer termination unknown.
+4. When a review request appears, relay it to the same session. Wait
+   for the independent reviewers to finish. Return the exact single-line
+   evidence response. Never invent receipts, edit verdicts or submit
+   incomplete text as a finished response. Interrupt if the session fails.
+   A stop can leave reviewer termination unconfirmed.
+5. The shared finalizer checks the workspace, evaluates the evidence and
+   invokes the writer. Require exit zero and the expected authorized
+   marker tier. Read any revocation diagnostics before relying on an
+   earlier result. The host never ships or pushes.
 
-The host does not delegate its filesystem permissions or change global
-client settings. Codex receives an explicit read-only sandbox. Claude is
-instructed to stay read-only and its edit, write and notebook edit tools
-are excluded for these calls. Its normal Bash and provider policies still
-apply. This does not create OS-level isolation for Claude. Use the trusted
-client and execution controls your project requires. Neither path proves
-that reported observations are truthful. The host never substitutes for
-work prohibited by a client, installs hooks, hands off to ship or pushes.
-If the local shell itself cannot record a run, it stops before the first
-client call. Only the operator can choose to start the host. A denied in-chat
-gate stops at the applicable permission boundary.
+Each response is limited to 1 MiB. Use a private, unrecorded input
+channel. Terminals can echo responses and impose much shorter line
+limits. Use a local private pipe for long responses. Never send the
+exchange to a shell for execution. The operator is trusted to relay
+the responses faithfully. The host cannot independently observe the
+session's mailbox. Only choose this workflow in an authorized environment.
+A denied in-chat gate stops at its permission boundary.
 
 ## Run one calibration sample
 
-Use a trusted checkout of the plugin. Each command below with `--live` starts
-one gate, uses the account configured for that CLI and can incur usage
-charges. Run only a client you have permission to use. The normal regression
-suite does not invoke either client.
+Use a trusted checkout of the plugin. Choose one client you have
+permission to use. The harness checks its version and prepares a
+disposable fixture. You decide when to send the test to your session.
+A live review can consume account usage. The offline suite uses synthetic
+evidence. The context label is 1–64 ASCII letters, digits, dots, underscores
+or hyphens, beginning with a letter or digit.
 
 ```bash
 python3 -I -S -B live-test/conformance.py run claude --context local-default --live
@@ -93,53 +93,45 @@ python3 -I -S -B live-test/conformance.py run codex --context local-default --li
 python3 -I -S -B live-test/conformance.py matrix /path/to/first/sample.json /path/to/second/sample.json
 ```
 
-Add `--host` to a run command to exercise the local host instead of direct
-client orchestration. This calls the same host as a normal operator, on a
-fresh synthetic repository. The sample records the host exit status. Exit
-1 with a verified non-passing report preserves that gate decision. The
-matrix includes the execution mode. Add `--host` alongside `--match` to
-limit matching history to host runs. Samples without a mode are direct.
+For a direct sample, open the printed disposable checkout in your
+authorized session. Follow the printed request, including the staged
+plugin path and private artifact root. Run one standard gate through
+finalization only. Keep the fixture remote-free. No publication,
+installation, permission changes or retries. Report the observed
+completion status to the runner as a decimal integer from 0 to 255.
+Use zero only for normal completion. For a stopped session enter
+`CONFORMANCE_STOP permission` or replace `permission` with `skill`,
+`launch`, `setup`, `transfer` or `other`. The operator supplies this
+status. It cannot replace a report.
 
-The runner creates a private temporary directory and prints its path.
-It creates a separate Git repository for each run, with the same two
-commits. A single line about mint changes in a README. There is no remote.
-The harness supplies isolated Git configuration, stages the development
-gate and its support files outside the fixture, and requests one standard
-gate through finalization. It prohibits handoff, publication, retries and
-permission changes. This is a request to an actual CLI under its normal
-policies. The runner is not a sandbox. Never give it a production checkout
-as a fixture. There is no argument for a different review target.
+Add `--host` to exercise the optional host exchange on a fresh fixture
+instead. The runner observes the local host's exit status. Exit 1 with
+a verified non-passing report preserves that decision. The matrix
+separates the modes. Add `--host` alongside `--match` for host history.
+Samples without a mode are direct.
 
-Claude uses the session plugin directory. Codex loads the development
-skill by explicit absolute path, avoiding ambiguity with an installed
-older version. The test exercises gate execution. It does not certify
-marketplace installation, hook trust or every reviewer. The intended scope
-is a prose-only compliance review. Differences in actual routing appear in
-the sample. Use the existing [interactive scenarios](../live-test/LIVE-TEST.md)
-for additional client testing. Cancellation, errors and concurrency have
-offline synthetic regression coverage. A client interruption leaves
-reviewer termination unconfirmed unless the gate itself finalized it.
+Each sample uses the same two commits with a single README change
+about mint. The expected standard reviewer is compliance. The fixture
+does not exercise the whole catalogue, marketplace installation or hook
+trust. See [interactive scenarios](../live-test/LIVE-TEST.md) for further
+checks. Testing a fixture does not authorize any other checkout.
 
 ### Reading the results
 
-Keep the directory private. It contains raw client output in `stdout`
-and `stderr`, which can include environment details and tool arguments.
-Keep only the artifacts required by your retention policy. The runner
-writes `sample.json` with the CLI version, plugin version, policy,
-environment label, frozen fixture IDs, times, process exit, stop diagnostic
-and any verified gate observation. Use a short non-sensitive context label.
-Each sample is specific to its session. Compare like versions, scope,
+Keep the session directory private. The runner records `sample.json`
+with client and plugin versions, policy, environment label, fixture IDs,
+times, status, stop diagnostic and verified observation when available.
+It does not capture raw client transcripts. Compare like versions, scope,
 policy, model and permission context. Treat every untested combination
-as unknown. Do not copy conclusions about an account to other accounts.
+as unknown.
 
 * The runner requires a single report under the private artifact root,
   matching plan, installed rubric hashes, snapshot, scope and runtime.
   It recomputes the result, checks the fixture and observes the current
   marker on success or a replacement run and absent marker on denial.
-  Only CLI exit zero with verified PASS returns zero from the live runner.
+  Only status zero with verified PASS returns zero from the live runner.
 * A client can return zero after reporting a permission problem. No report
-  means **unmeasured**, even then. Check the stop diagnostic and the local
-  transcript. A subscription error requires resolving account access.
+  means **unmeasured**, even then. Check the stop diagnostic and the session. A subscription error requires resolving account access.
   A refusal to record a gate run requires an environment where the normal
   run lifecycle is authorized. Repeating the same invocation does not
   resolve either problem. Do not relax provider policies or forge receipts.

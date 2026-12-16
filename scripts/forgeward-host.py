@@ -62,23 +62,29 @@ def start(scope, previous):
     return args, gate.sha(baseline)
 
 
+def checked_text(value, label, limit, empty=False):
+    value = policy.string(value, label, empty=empty)
+    require(len(value.encode("utf-8")) <= limit, "invalid " + label)
+    return value
+
+
 def classify(runtime, scope, operator):
     status, raw = client.call(runtime, "scope", scope)
     if status:
-        if raw.startswith(b"Claude Code can't use your Claude subscription"):
-            raise ValueError("Claude Code reported subscription unavailable")
-        raise ValueError("{} scope process exited {}".format(runtime, status))
+        raise ValueError("{} scope exchange failed".format(runtime))
     request = policy.parse(raw)
     policy.fields(request, "code tests skip targeted capabilities notes catalog", "client scope")
-    notes = policy.string(request.pop("notes"), "scope notes", empty=True)
+    notes = checked_text(request.pop("notes"), "scope notes", 16 * 1024, empty=True)
     catalog = request.pop("catalog")
     if runtime == "codex":
         try:
-            models = policy._codex.read_catalog(io.StringIO(policy.string(catalog, "live model catalog")))
+            models = policy._codex.read_catalog(io.StringIO(
+                checked_text(catalog, "live model catalog", 64 * 1024)))
             choice = policy._codex.resolve(operator[0], operator[1], models)
             model, reason = choice["model"], choice["reason"]
         except ValueError as exc:
             model, reason = None, str(exc)
+        reason = checked_text(reason, "model selection diagnostic", 16 * 1024)
     else:
         require(catalog is None, "unexpected model catalog")
         model, reason = "sonnet", "native Claude agent frontmatter"
@@ -132,7 +138,7 @@ def collect(args, baseline, scope, runtime, operator, partial):
     error = None
     if status:
         # Keep valid, plan-bound findings for diagnosis even on a failed transport.
-        error = "{} review process exited {}. Reviewer stops unconfirmed.".format(runtime, status)
+        error = "{} review exchange failed. Reviewer stops unconfirmed.".format(runtime)
     if len(required) < len(plan["required"]):
         try:
             data = policy.parse(raw)
