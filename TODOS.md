@@ -2264,7 +2264,7 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   `reusable` entry by entry (test 05). A fix would let recompute account the retained
   rows without the withheld text. (Codex outside voice on feat/incremental-rerun,
   2026-12-16) **Priority:** P3
-- **The H1 compatibility test needs commit 9a64f07 in the clone.** `test/gate-incremental-test.py`
+- **The H1 compatibility test needs commit 3caf6b1 in the clone.** `test/gate-incremental-test.py`
   extracts the 0.42.1 engine from Git to prove a run without reuse flags is byte-identical.
   CI checks out full history, so it passes there; a shallow clone fails with a message
   naming `git fetch --unshallow`. It stays true only while fix/reviewer-output-screen lands

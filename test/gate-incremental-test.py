@@ -26,7 +26,7 @@ WRITER = str(SCRIPTS / "forgeward-write-marker.sh")
 GUARD = str(SCRIPTS / "forgeward-workspace-guard.sh")
 HOOK = str(SCRIPTS / "forgeward-pre-push.sh")
 # The 0.42.1 engine. It stays reachable only while that branch lands by merge, never squash.
-H1_COMMIT = "9a64f0784d40983c2aa0e5dd30a38fe1e0e6552f"
+H1_COMMIT = "3caf6b1a1537471975493425f4c1213759569b54"
 ACCEPTANCE = sorted(("compliance", "privacy", "accessibility", "ai-output", "seo", "supply-chain",
                      "targeted", "maintainability", "testing", "performance", "api-contract"))
 BASE_FILES = {
