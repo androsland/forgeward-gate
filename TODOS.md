@@ -2202,6 +2202,22 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
     "historical report")`, appears at two call sites in `scripts/forgeward-gate.py`, one
     building its field list conditionally, so a schema change must touch both. Extract a
     helper.
+- **Low findings from the two full gates on `feat/auto-security-profile` (0.44.0), not
+  fixed there.** Both passed 9 of 9, at `c4b5fcc` and `84d9a4e`. `84d9a4e` answered the
+  first run's findings, and these came from the second run. Filing them on that branch
+  would have started a third run. (maintainability reviewer, 2026-12-16)
+  **Priority:** P3
+  - The reused, skipped and launched counts are derived in three places with slightly
+    different rules:
+    - `_launch_count` in `scripts/forgeward_report.py`, from plan decisions;
+    - the report summary, from reviewer rows and receipts;
+    - `launched()` and `skipped_reviews()` in `scripts/forgeward-host.py`, through
+      `policy.reused_names` and `policy.skipped_names`.
+    No defect is shown, but a change to reuse semantics must touch all three. Have the
+    report count through the two `policy` helpers.
+  - `scripts/forgeward-host.py` hangs `_skipped_reviews` on the argparse namespace and
+    sets it in two branches, which hides a coupling between launch and report. Return
+    it explicitly, or set it once before the `if not launch` branch.
 - **Low findings from the two full gates on `fix/reviewer-output-screen` (0.42.1), not
   fixed there.** The second run passed 8 of 8 at `3caf6b1`. The first run, on
   `00298c1`, was INCOMPLETE on reply format, but its findings are still findings. Filed

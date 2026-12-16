@@ -53,6 +53,31 @@ would not block work. Auto keeps that and runs the review everywhere else.
 - **Cannot see.** A security reviewer that does a shallow review instead of refusing
   earns PASS; one that states `denied` for a review it did not finish earns
   `STANDARD_PASS`, never more than the standard default.
+- **Accepted residue: a reviewed diff can talk the reviewer into refusing.** The refusal
+  is credited on the reviewer's own statement. No runtime signal corroborates it,
+  because the runtime offers none beyond the launch receipt, which is already
+  required. So text in the diff that persuades the security reviewer to name
+  `security` in `denied` turns a would-be `PASS` into `STANDARD_PASS`. That is the
+  same tier `--standard` gives with no security review at all. The marker records
+  `refused`, and both hooks print the reminder to run `--full`. `--full` never credits a
+  refusal, so it is the profile for a change whose security review is mandatory.
+  Raised by the targeted reviewer (Medium) and the security reviewer (Low) on the
+  0.44.0 gate at `84d9a4e` (2026-12-16). Reopening it is the maintainer's call.
+- **Nine guards from the review fixes are mutation-checked, at `c4b5fcc`.** Each
+  mutation was applied to a scratch copy, asserted to apply exactly once, and run
+  against the `test/gate-auto-test.py` case named here. All nine reddened:
+  - carry on the refusal shape alone, instead of `creditable_refusal`: test_06d;
+  - the fallback filtering the envelope's own reason: test_10b;
+  - observation taking the tier from the marker: test_12c;
+  - the conformance matrix dropping its row-shape check:
+    `test_the_exemptions_stay_with_their_own_case`;
+  - a reused security row reported as a launch:
+    `test_reuse_treats_the_three_profiles_as_distinct`;
+  - `creditable_refusal` without its agent-id, not-reused, exactly-one-reason or
+    nonblank-reason check: test_10c, each separately.
+
+  This is a snapshot. A guard added later carries no such record until someone
+  mutates it.
 
 ## DECISION — reruns reuse earlier passes only through a per-branch ledger, one hop, within 24 hours
 
