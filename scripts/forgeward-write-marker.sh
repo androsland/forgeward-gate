@@ -529,6 +529,6 @@ if [ "$result" = STANDARD_PASS ]; then
   case "$security" in
     refused) echo "forgeward: STANDARD_PASS only. The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can." >&2 ;;
     known-unavailable) echo "forgeward: STANDARD_PASS only. The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can." >&2 ;;
-    *) echo "forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP." >&2 ;;
+    *) echo "forgeward: STANDARD_PASS only. The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP." >&2 ;;
   esac
 fi

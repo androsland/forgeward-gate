@@ -446,7 +446,7 @@ gate_1d="$(sed -n '/^### Step 1d — targeted classes$/,/^## Step 2 — /p' "$SK
 has "$gate_tbl" '| `compliance-reviewer` | **every profile**' \
   && has "$gate_tbl" '| `security-reviewer` | **full and auto**' \
   && has "$(cat "$SKILL_GATE")" 'Use **auto by default**' \
-  && has "$gate_step3" 'The vulnerability review is missing. Run /forgeward:gate --full ASAP.' \
+  && has "$gate_step3" 'The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP.' \
   && has "$gate_step3" 'In Codex, also give the native invocation `$gate --full` for that review.' \
   && has "$(cat "$PLUGIN/agents/compliance-reviewer.md")" 'COMPLIANCE VERDICT: PASS' \
   && ok "every profile requires compliance, auto and full add security, and the reminder is visible" \
@@ -756,7 +756,7 @@ run_hook pretooluse "$codex_pre"
 # Version agreement across every version-bearing manifest. The Codex marketplace has
 # no version field in the current schema and points to the local plugin manifest.
 versions="$(jq -r '.version' "$PLUGIN/package.json" "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.codex-plugin/plugin.json"; jq -r '.plugins[0].version' "$PLUGIN/.claude-plugin/marketplace.json")"
-if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.44.0 ] \
+if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.45.0 ] \
   && [ "$(jq -r '.plugins[0].source.path' "$PLUGIN/.agents/plugins/marketplace.json")" = './' ] \
   && [ "$(jq -r '.plugins[0].name' "$PLUGIN/.agents/plugins/marketplace.json")" = forgeward ]; then
   ok "all four version-bearing manifests agree and Codex marketplace resolves locally"

@@ -1,7 +1,8 @@
 # Auto gate profile — plan for review
 
 Status: plan built in 0.44.0, on `feat/auto-security-profile`, stacked on
-`feat/incremental-rerun` (0.43.0).
+`feat/incremental-rerun` (0.43.0). 0.45.0 widens the lane to the dependency advisory
+lookup: see "0.45.0 — the advisory lookup" at the end.
 
 ## Why 0.35.0 made the security review opt-in, re-checked
 
@@ -167,7 +168,7 @@ are all complete passes.
 Notes on the table:
 
 - Any other reviewer unavailable gives UNAVAILABLE as today. The fallback covers
-  `security` only.
+  `security` only. (0.45.0 adds `supply-chain.advisories`, below.)
 - Under `--full`, a refusal gives UNAVAILABLE with no fallback.
 - Under `--standard`, security is never required or launched: STANDARD_PASS with
   `not-requested`.
@@ -234,3 +235,115 @@ Notes on the table:
   unstructured. **Ruled by the maintainer, 2026-12-16:** keep one re-send for every
   reviewer. The 0.42.1 message stays word for word and auto adds no security-specific
   re-send, so an unstructured refusal ends INCOMPLETE and does not fall back.
+
+## 0.45.0 — the advisory lookup
+
+### Why
+
+`--standard` meant "no vulnerability review", but supply-chain still required all five
+of its IDs on a manifest change, `supply-chain.advisories` among them. A standard run in
+a session that forbids advisory queries therefore ended UNAVAILABLE at preflight on
+every dependency-changing PR. Real case: WebbingCy/webbing-api PR #14, run `6c63865b`,
+11 reviewers required, 0 launched, sole gap `supply-chain.advisories — unavailable`.
+The same hole sat under auto. Reproduced against the 0.44.0 engine before any change: an
+auto run whose runtime refuses vulnerability discovery, with security refusing in the
+structured shape and supply-chain denying the lookup, gave PASS (standard tier) with no
+manifest in the diff and UNAVAILABLE with one.
+
+### Decisions
+
+1. **The lookup is part of the vulnerability review.** It rides with security in every
+   profile.
+2. **`--standard`:** supply-chain still fires on a manifest change, and its required IDs
+   are identity, licensing, install and lockfile. The rubric runs no CVE class when
+   `supply-chain.advisories` is not among its IDs, and its scope line says the lookup
+   was deferred with the vulnerability review. The pending line and the reminder name
+   dependency advisories. A standard request may still carry an observation of the
+   lookup: it is kept in `request` and binds nothing.
+3. **`--full`:** all five IDs. A known denial still makes it UNAVAILABLE, and a carried
+   one is never honoured, so `--full` stays the retry. (Before 0.45 a carried denial
+   of the lookup did reach a full plan, making it UNAVAILABLE without a launch. That
+   contradicted the reminder "Run /forgeward:gate --full where it can".)
+4. **auto:** all five IDs. `conditional` gains `advisories`, only on plans that require
+   supply-chain. The fallback credits a structured or known-unavailable denial of the
+   lookup exactly as it credits one of security. PASS needs both parts. An unstructured
+   or missing result is INCOMPLETE.
+5. **Marker: the existing `security` field covers the whole review.** No sibling field
+   and no schema change. A sibling would have had to express "security passed,
+   advisories refused" beside `STANDARD_PASS`. The 0.44 hooks refuse
+   `STANDARD_PASS` with `security=passed`, so every 0.44 installation would have blocked
+   the new fallback, and the hooks would have needed new logic. With one field:
+   - the status is `refused` when either part was refused on this run, otherwise
+     `known-unavailable`;
+   - a fallback marker's `fired` leaves out `security` even when the security reviewer
+     passed. The STANDARD_PASS-means-no-security invariant holds, and `report.json`
+     keeps the detail;
+   - the hooks are untouched, and markers read across 0.44 and 0.45 in both directions.
+     `test/gate-profiles-test.sh` checks this against the 0.44.0 scripts.
+
+### The supply-chain row
+
+A refusal of the lookup is not a whole-reviewer refusal: the other four checks still
+need a verdict. So the credited shape is the client's `unavailable` label (as for any
+reviewer whose reply identifies a denied capability), a PASS verdict on the rest,
+`denied` exactly `["supply-chain.advisories"]`, `completed` exactly the other four, at
+least one limitation, exactly one client reason, and no blocker. Under `--full` the
+same row is UNAVAILABLE, as it always was. With `preflight: skip` the reviewer is
+given four IDs and returns an ordinary PASS on them.
+
+### Must not fire on
+
+- `--full`: all five IDs, never a fallback, never a carried denial honoured.
+- An auto run where the lookup was available and the reviewer skipped it: INCOMPLETE.
+- identity, licensing, install, lockfile: mandatory under every profile. A session
+  known to lack registry access is UNAVAILABLE for identity at preflight. A reply whose
+  own `denied` names anything besides the lookup keeps UNAVAILABLE under auto.
+
+### Cannot see
+
+- A known-vulnerable dependency added under a standard gate goes unflagged until a
+  later full or auto run, or a separate scanner such as Dependabot. That is the cost of
+  `--standard`, and the reminder says so.
+- A supply-chain reviewer that claims `denied` for a lookup it merely skipped earns
+  STANDARD_PASS, never more. A reply that says "registry unavailable" only in prose,
+  with no `denied`, is INCOMPLETE under auto rather than UNAVAILABLE: the engine cannot
+  tell which capability it lost.
+
+### Incremental reruns
+
+- A 0.44 standard report whose supply-chain row carried five IDs is a superset of
+  today's four, and it is still never reused. The old plan no longer validates under
+  this policy, so `--previous last` refuses with "previous report fails recomputation".
+  Reuse also matches coverage exactly, and the engine digest differs anyway.
+- A 0.44 run that ended UNAVAILABLE with no reviewer launched has no reusable results.
+  Its recorded denial of the lookup carries only to an auto run with the same model,
+  where it plans `advisories: skip`. Standard does not require the lookup, and full
+  never honours a carried denial.
+- Standard plan bytes change where supply-chain is required. The 0.43.0 byte-identity
+  pin now holds only where supply-chain is skipped (`test_explicit_standard_and_full_match_the_0_43_0_engine`).
+  `test_with_supply_chain_only_the_lane_changes` pins the rest: the standard IDs,
+  capabilities and the supply-chain rubric digest, and nothing else.
+
+### Tests
+
+In `test/gate-auto-test.py`, class `AdvisoriesLane` (policy), `AutoRepo` (`test_a10` to
+`test_a13`, the real engine, writer and hooks), `AutoHost`, `AutoConformance` and
+`AutoByteIdentity`; the cross-version marker check in `test/gate-profiles-test.sh`; the
+standard IDs in `test/gate-parity-test.py`.
+
+| Case | Test |
+|---|---|
+| standard, manifest change, lookup unavailable, rest available → achievable yes, four IDs | `test_a1` |
+| full, same input → achievable no | `test_a1b` |
+| auto, same input → `advisories: skip`, PASS (standard tier, known-unavailable) | `test_a1c`, `test_a13` |
+| auto, security and lookup both structurally denied → STANDARD_PASS | `test_a2` |
+| auto, security passed, lookup denied → STANDARD_PASS, never PASS | `test_a3`, `test_a10` |
+| auto, unstructured lookup result → INCOMPLETE | `test_a4` |
+| auto, lookup available but skipped → INCOMPLETE | `test_a5` |
+| identity and the rest stay mandatory | `test_a6` |
+| carried denial: same model only, never to full, only creditable | `test_a10` to `test_a12` |
+| standard or full with supply-chain: only the lane's IDs and the rubric differ from 0.43.0 | `test_with_supply_chain_only_the_lane_changes` |
+| an older standard report with supply-chain fails `verify` and is never reused | `test_a_0_43_standard_report_with_supply_chain_offers_nothing_to_reuse` |
+| auto without supply-chain: plan, preview, reports and marker match 0.44.0 | `test_auto_without_supply_chain_matches_the_0_44_0_engine` |
+| standard and full without supply-chain still match 0.43.0 and 0.42.1 | `test_explicit_standard_and_full_match_the_0_43_0_engine`, H1 in `gate-incremental-test.py` |
+| markers read across 0.44.0 and 0.45.0 both ways | `gate-profiles-test.sh` |

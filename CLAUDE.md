@@ -217,7 +217,9 @@ commit that was fixing it — a line number cannot survive its own fix.
   run on either commit since the previous one, from any branch, supersedes reuse: the
   run file cannot say that on the same commit, because this run's own revoke replaced it.
   - **Must not fire on:** a caller that passes neither `--previous` nor `--fresh`. Its
-    plan and report must stay byte-identical, which keeps older reports verifying.
+    plan and report must stay byte-identical, which keeps older reports verifying —
+    under the same policy. A policy change still breaks them: 0.45.0's four-ID standard
+    supply-chain makes a 0.44 standard report that required supply-chain fail `verify`.
   - **Cannot see:** a CI workflow change that alters how a public site is deployed,
     which leaves seo and accessibility reusable. Never narrow an impact class by
     extension alone (`DECISIONS.md`, 0.43.0).
@@ -479,7 +481,10 @@ commit that was fixing it — a line number cannot survive its own fix.
   same way but owns no part of this axis: its remit is money, gate, auth and secret code.
 - **`supply-chain-reviewer` owns dependency CVEs, install-time scripts and lockfile
   integrity outright (0.23.0). Never re-key any of the five classes on whether gstack's
-  `/cso` is installed, and never restore a `DEFERRED`/`FULL` mode.** Detection sees
+  `/cso` is installed, and never restore a `DEFERRED`/`FULL` mode.** The one deferral
+  that exists keys on the plan, never on a tool: since 0.45.0 `--standard` leaves
+  `supply-chain.advisories` out of the reviewer's coverage IDs, because the CVE lookup is
+  part of the vulnerability review that profile leaves pending. Detection sees
   *presence*, never diligence — a probe can tell that `/cso` is installed and can never
   tell that anyone ran it — so keying an axis on it reports coverage nothing checked.
   Same failure the `quality` bullet above records, one axis over. **The mechanism stays

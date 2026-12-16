@@ -51,17 +51,22 @@ this choice.
 In retry instructions, replace `--<PROFILE>` with `--auto`, `--standard` or `--full`
 so the suggested chat invocation preserves the selected profile.
 
-- **auto** requires the same reviewers as full, with `security-reviewer` required on
-  condition. Launch it unless the plan's `LAUNCH=` line leaves it out. The success
-  results are `PASS` when security passes and, only when the engine certifies a
-  fallback, `STANDARD_PASS`. The fallback is for a security reviewer that refused in
-  the structured denied shape (2c), or one already known unavailable at preflight.
-  Anything else about security is decided as under full. A fallback covers security
-  only: any other unavailable reviewer still ends the run UNAVAILABLE. An explicit
-  `--standard` or `--full` is never an auto run and never falls back.
+- **auto** requires the same reviewers and coverage IDs as full, with the vulnerability
+  review required on condition. That review is `security-reviewer` and, where
+  `supply-chain-reviewer` fires, its dependency advisory lookup
+  (`supply-chain.advisories`). Launch security unless the plan's `LAUNCH=` line leaves it
+  out. The success results are `PASS` when both parts pass and, only when the engine
+  certifies a fallback, `STANDARD_PASS`. The fallback is for a part whose reviewer
+  denied it in the structured shape (2c), or one already known unavailable at preflight.
+  Anything else about either part is decided as under full. A fallback covers those two
+  parts only: any other unavailable reviewer or coverage ID, such as
+  `supply-chain.identity`, still ends the run UNAVAILABLE. An explicit `--standard` or
+  `--full` is never an auto run and never falls back.
 - **standard** requires `compliance-reviewer` and every applicable reviewer in
-  Step 1 except `security-reviewer`. Never launch the latter on standard. Announce
-  that the vulnerability review is pending. The only success result is `STANDARD_PASS`.
+  Step 1 except `security-reviewer`. Never launch the latter on standard. Its
+  `supply-chain-reviewer` covers identity, licensing, install and lockfile and runs no
+  advisory lookup. Announce that the vulnerability review is pending, dependency
+  advisories included. The only success result is `STANDARD_PASS`.
 - **full** requires the same reviewers plus `security-reviewer`. The only success
   result is `PASS`. A failure, refusal or incomplete review cannot downgrade this
   run to standard. A separate gate invocation starts a new run under Step 2a.
@@ -224,7 +229,9 @@ Print the firing decision, e.g.:
 
 Under auto write `profile=auto, vulnerability-review=launch` or
 `vulnerability-review=skip (known unavailable)` in place of those two fields, from
-the plan's `conditional.security.preflight`.
+the plan's `conditional.security.preflight`. When the plan also carries
+`conditional.advisories`, add `advisories=launch` or `advisories=deferred (known unavailable)`
+after it.
 
 `maintainability` and `testing` are in that example because they are in **every** example:
 both fire on any diff that changes code, so a firing line that omits them is describing a
@@ -679,6 +686,14 @@ previous report carried through `--previous last` reaches the plan the same way,
 only when the runtime and the model match the run that recorded it. `--full` never
 honours a carried security denial. It always launches security, so it is the retry.
 
+**A known restriction on dependency advisory queries** is recorded the same way, as
+`capabilities["supply-chain.advisories"]`, under auto and full only. Under standard the
+plan does not require it, so leave it out (the engine accepts one and ignores it). Under
+auto the engine then plans `conditional.advisories.preflight` as `skip`. Launch
+`supply-chain` anyway: it still owns identity, licensing, install and lockfile. A
+carried advisories denial follows the security rules above, and `--full` never honours
+one.
+
 Inspect the session's exposed launch and read tools, runtime restrictions,
 the applicable rubric responsibilities, known denials and direct operator
 constraints. Map observations to `launch`, `read` and the required coverage IDs
@@ -731,7 +746,9 @@ findings, or a summary of the rubric. Those add anchoring and cost without addin
 evidence.
 
 As part of the required verdict format, give each reviewer its bare name,
-the opaque `<PLAN_ID>` and just its own required coverage IDs. Require the
+the opaque `<PLAN_ID>` and just its own required coverage IDs. When the plan's
+`conditional.advisories.preflight` is `skip`, leave `supply-chain.advisories` out of the
+IDs you give `supply-chain`, so its rubric defers the lookup instead of attempting it. Require the
 following in addition to its rubric output. Immediately before the final
 own-axis verdict, emit one unindented line beginning `FORGEWARD ` followed by
 one JSON object with `plan_id`, `reviewer`, `completed` (array of IDs actually
@@ -829,6 +846,12 @@ at least one limitation. Label any other security reply by what it is, `returned
 a reply with a verdict or without the shape. Never label a reviewer `unavailable` on
 your own reading of a refusal, and never add a `denied` field for it: the engine
 credits the fallback only on the reviewer's own statement.
+
+Label `supply-chain` **unavailable** when its reply's `denied` array names a capability
+the runtime denied, as for any reviewer. A reply denying only `supply-chain.advisories`
+still ends with its verdict on the other four checks: that verdict line and the
+`unavailable` label are both expected, and under auto the engine decides whether the
+fallback covers it. A plain-text refusal is `returned`, by what it is.
 
 Go on to 2d once every fired reviewer is in one of these states.
 
@@ -957,13 +980,14 @@ use that exact result for `<RESULT>` below. Each entry in the fired
 list is a bare reviewer name, and so is each name in the PASS report below:
 `targeted`, never `targeted(money,secret)`.
 With `STANDARD_PASS`, always include the reminder that matches the report's
-`Vulnerability review` line, even after a handoff or a successful push. For an explicit
-`--standard` run, or any report without that line:
+`Vulnerability review` and `Dependency advisories` lines, even after a handoff or a
+successful push. For an explicit `--standard` run, or any report without those lines:
 
-`The vulnerability review is missing. Run /forgeward:gate --full ASAP.`
+`The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP.`
 
-For an auto run, the report's `security` field says which case happened. When it is
-`refused` or `known-unavailable`, use the matching line instead:
+For an auto run, the report's `security` and `advisories` fields say which case
+happened. When either is `refused`, use the first line below; otherwise, when either is
+`known-unavailable`, use the second:
 
 `The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can.`
 

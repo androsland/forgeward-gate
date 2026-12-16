@@ -99,6 +99,8 @@ not-started. Use null agent_id and no receipt for not-started. Only returned
 and unavailable may have final output. When the request's profile is auto,
 label the security reviewer unavailable only for a final reply whose own
 statement names security in denied, never on your own reading of a refusal.
+Label supply-chain unavailable when its own statement names a capability in
+denied. One denying only supply-chain.advisories still ends with its verdict.
 Preserve the whole final text verbatim as a JSON string including line
 breaks, with an empty string for absent output.
 Leave reasons empty on normal completion and give nonempty reasons for

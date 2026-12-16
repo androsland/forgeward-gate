@@ -86,7 +86,7 @@ def assess(args, raw, gate):
     signed_digest = None
     if needs_signature:
         expires, signed_digest = attestation(approval, args.attestation, args.signature, local, gate)
-    marker = gate.observe(plan, local.get("security"))
+    marker = gate.observe(plan, local.get("security"), local.get("advisories"))
     require(time.time() < expires, "evidence expired during verification")
     return dict(schema=1, satisfied=True, marker_issued=False, plan_id=approval["plan_id"],
                 approval_sha256=args.approval_sha256, report_sha256=approval["report_sha256"],

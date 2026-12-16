@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.45.0 — Unreleased
+
+### Changed
+
+- **The dependency advisory lookup is part of the vulnerability review.**
+  `supply-chain.advisories` (the CVE lookup through trivy, osv-scanner, `npm audit` or an
+  advisory database) now rides with the security reviewer in every profile.
+- **`--standard` no longer requires the lookup.** Supply-chain still fires on a manifest
+  change and covers identity, licensing, install and lockfile. Its rubric runs no
+  advisory query, and its scope line says the lookup was deferred with the vulnerability
+  review. A standard run in a session that forbids advisory queries is now achievable on
+  a dependency-changing PR, where it used to end UNAVAILABLE before any reviewer ran. A
+  standard request may still record an observation of the lookup, which binds nothing.
+- **Auto credits a denial of the lookup as it credits one of security.** Where
+  supply-chain is required, the plan's `conditional` gains `advisories`. A supply-chain
+  reply labelled `unavailable` whose own `denied` is exactly `supply-chain.advisories`,
+  with a PASS verdict on the other four checks, earns `STANDARD_PASS`, and so does a
+  lookup already known unavailable at preflight (supply-chain still launches, without
+  the lookup). `PASS` needs both the security review and the lookup. An unstructured,
+  missing or merely skipped lookup is INCOMPLETE, and any other supply-chain denial,
+  identity included, stays UNAVAILABLE.
+- **`--full` never honours a carried denial of the lookup**, as it never honoured one of
+  security. It launches and retries. An explicit restriction still makes it UNAVAILABLE.
+- The report gains `advisories` (auto plans that require supply-chain only) and a
+  `Dependency advisories` line. The standard pending line and the missing-review
+  reminder in the report, the writer and both hooks now name dependency advisories.
+- The marker is unchanged: schema 6, and its `security` field now speaks for the whole
+  vulnerability review (`refused` when either part was refused on this run, else
+  `known-unavailable`). A fallback marker's `fired` leaves out `security` even when that
+  reviewer passed. Markers read across 0.44.0 and 0.45.0 in both directions.
+- The local host launches supply-chain with its IDs less a deferred lookup, and labels a
+  supply-chain reply `unavailable` when its own statement names a denied capability.
+
+### Compatibility
+
+- Standard plans that require supply-chain changed (four IDs), and the supply-chain
+  rubric changed. A standard report from an older engine that required supply-chain no
+  longer passes `verify` and is never reused. Plans without supply-chain are unchanged,
+  and an auto plan without supply-chain is byte-identical to 0.44.0's.
+- Cost of `--standard`, stated as a non-goal: a known-vulnerable dependency added under
+  a standard gate goes unflagged until a later full or auto run, or a separate scanner
+  such as Dependabot.
+
 ## 0.44.0 — Unreleased
 
 ### Added

@@ -96,7 +96,7 @@ class GateReportTest(unittest.TestCase):
             "scanner — unavailable (runtime restriction)",
             "rendering — unknown (capability unconfirmed)",
             "Mandatory coverage achievable — no", "known gap to change before rerunning",
-            "The standard profile leaves vulnerability review pending.",
+            "The standard profile leaves vulnerability review pending, dependency advisories included.",
         ):
             self.assertIn(expected, rendered)
         self.assertNotIn("filesystem readable", rendered)
@@ -212,7 +212,8 @@ class GateReportTest(unittest.TestCase):
                 rendered = REPORT.render(result)
                 self.assertIn("Publication authorization at finalization — granted", rendered)
                 self.assertIn(f"Marker result — {marker}", rendered)
-                self.assertEqual("vulnerability review is missing" in rendered, profile == "standard")
+                self.assertEqual("vulnerability review, dependency advisories included, is missing" in rendered,
+                                 profile == "standard")
 
     def test_render_recommends_waiting_for_a_known_gap_even_with_another_decision(self):
         unavailable = report(plan(), decision="UNAVAILABLE")

@@ -112,7 +112,7 @@ def inspect(root, scope, runtime, profile="standard"):
     result = gate.recompute(saved, policy.digest(plan))
     current = work / ".git/forgeward-gate-runs" / scope["head"]
     if saved["authorized"]:
-        marker = gate.observe(plan, result.get("security"))
+        marker = gate.observe(plan, result.get("security"), result.get("advisories"))
     else:
         replacement = gate.run_authority(current)
         check(not (work / ".git/forgeward-gate-markers/sample.json").exists() and
@@ -125,6 +125,9 @@ def inspect(root, scope, runtime, profile="standard"):
     # are measured over the reviewers the run credited. Only auto results carry the field.
     fallback = ({"security"} if isinstance(security, dict) and
                 security["status"] in ("refused", "known-unavailable") else set())
+    # A credited advisory lookup leaves supply-chain short of a complete pass on its other checks only.
+    advisories = result.get("advisories")
+    lookup = isinstance(advisories, dict) and advisories["status"] in ("refused", "known-unavailable")
     rows = [r for r in result["reviewers"] if r["reviewer"] not in fallback]
     credited = [name for name in plan["required"] if name not in fallback]
     receipts = result["evidence"]["receipts"] if result["evidence"] is not None else {}
@@ -133,7 +136,7 @@ def inspect(root, scope, runtime, profile="standard"):
 
     def covered(row):
         # A properly measured blocking finding is evidence of execution too.
-        return row["complete_pass"] or (
+        return row["complete_pass"] or (lookup and row["reviewer"] == "supply-chain") or (
             unique and row["state"] == "returned" and row["verdict"] == "FAIL"
             and not row["reasons"] and bool(row["agent_id"]))
 
@@ -157,6 +160,8 @@ def inspect(root, scope, runtime, profile="standard"):
     if profile == "auto":
         # Only an auto sample carries it, so a standard sample keeps its shape.
         observation["security"] = result["security"]
+        if advisories is not None:
+            observation["advisories"] = advisories
     return observation
 
 
@@ -237,18 +242,35 @@ def matrix(paths, match=None, host=False):
             require(isinstance(obs, dict) and obs.get("decision") in
                     ("PASS", "FAIL", "UNAVAILABLE", "INCOMPLETE", "ERROR", "CANCELLED"),
                     "invalid sampled decision")
-            # An auto sample earns PASS with security passed, or STANDARD_PASS with its refusal.
+            # An auto sample earns PASS with its whole lane passed, or STANDARD_PASS with a credited denial.
             security = obs.get("security")
             status = security.get("status") if isinstance(security, dict) else None
             auto = "security" in obs
+            advisories = obs.get("advisories")
+            lookup = advisories.get("status") if isinstance(advisories, dict) else None
+            statuses = [status] + ([lookup] if "advisories" in obs else [])
             uncredited = {"security"} if auto and status != "passed" else set()
+            # A credited advisory lookup leaves its one ID unevidenced and supply-chain short of a complete pass.
+            excused = set()
+            if "advisories" in obs and lookup != "passed":
+                uncredited.add(policy.ADVISORIES)
+                excused.add("supply-chain")
             # A reviewer known unavailable at preflight was never launched, so it has no receipt.
             unlaunched = {"security"} if auto and status == "known-unavailable" else set()
+            if lookup == "known-unavailable":
+                unlaunched.add(policy.ADVISORIES)
             if auto and obs["decision"] == "PASS":
-                require(status in policy.SECURITY_STATUSES and
+                require(all(s in policy.SECURITY_STATUSES for s in statuses) and
                         isinstance(security.get("reason"), str) and
-                        obs.get("marker") == ("PASS" if status == "passed" else "STANDARD_PASS"),
+                        ("advisories" not in obs or isinstance(advisories.get("reason"), str)) and
+                        obs.get("marker") == ("PASS" if all(s == "passed" for s in statuses) else "STANDARD_PASS"),
                         "inconsistent PASS sample")
+                if "advisories" in obs:
+                    lane = [row for row in obs.get("reviewers") or () if isinstance(row, dict) and
+                            row.get("name") == "supply-chain"]
+                    shape = {"passed": "returned", "refused": "unavailable", "known-unavailable": "returned"}
+                    require(len(lane) == 1 and lane[0].get("state") == shape[lookup] and
+                            lane[0].get("receipt") is True, "inconsistent PASS sample")
                 # Exactly one security row, in the state and with the receipt its status implies.
                 own = [row for row in obs.get("reviewers") or () if isinstance(row, dict) and
                        row.get("name") == "security"]
@@ -264,7 +286,7 @@ def matrix(paths, match=None, host=False):
                         isinstance(rows_ok, list) and rows_ok and
                         all(isinstance(row, dict) and
                             (row.get("receipt") is True or row.get("name") in unlaunched) and
-                            (row.get("name") in uncredited or (
+                            (row.get("name") in uncredited | excused or (
                                 row.get("complete_pass") is True and row.get("verdict") == "PASS"
                                 and row.get("state") == "returned")) for row in rows_ok) and
                         isinstance(coverage, dict) and {"compliance", "read", "launch"} <= set(coverage)
@@ -280,6 +302,8 @@ def matrix(paths, match=None, host=False):
                                 for key, v in coverage.items()), "inconsistent PASS coverage")
             if auto:
                 item["security"] = security
+                if "advisories" in obs:
+                    item["advisories"] = advisories
             item["gate_decision"] = obs["decision"]
             item.update(outcome=obs["decision"], model=obs["model"], predicted=obs["predicted"])
             # The host reports verified non-PASS gate decisions with exit 1.

@@ -2342,6 +2342,18 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   cannot run unattended. Run it once the installed plugin is 0.44.0, because a session
   on an older install reviews with older agent files than the staged rubrics the plan
   pins. (auto profile build, 2026-12-16) **Priority:** P2
+- **The 0.45.0 dependency-advisory lane has no live run, and the live fixture cannot
+  give it one.** `live-test/fixture.py` builds a documentation-only diff (`README.md`),
+  so `conformance.py run claude --live --profile standard` on it never fires
+  supply-chain and says nothing about the lane; it also needs an operator session, as
+  the entry above says. Add a fixture variant whose diff adds an npm and a Composer
+  dependency, then run it twice on a 0.45.0 install: `--profile standard` in a session
+  that forbids advisory queries (expect PASS, supply-chain's four IDs, scope line
+  `deferred with the vulnerability review`), and `--profile auto` in a runtime that
+  refuses vulnerability discovery (expect STANDARD_PASS with `security: refused`). The
+  real case that motivated the lane, WebbingCy/webbing-api PR #14, needs its own re-gate
+  under 0.45.0 `--standard` in that repository. (0.45.0 advisory lane, 2026-12-17)
+  **Priority:** P2
 - **A `security` marker field that is empty or not a string reads as absent.** The
   hooks' `marker_get` returns empty for an empty string, and for a number, array,
   object or null too (jq's `strings`, Python's `isinstance` check), so a hand-edited
@@ -2354,9 +2366,10 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   standard and an auto sample with the same settings share one history, stops and gaps
   included. Add the key, default an absent one to `standard`, and match on it. (Codex
   edge-case review of the auto profile, 2026-12-16) **Priority:** P3
-- **Two suites need historical commits.** `gate-incremental-test.py` (H1, `3caf6b1`) and
-  `gate-auto-test.py` (`AutoByteIdentity`, `11209ed`) fail on a shallow clone, saying
-  the commit is absent. CI checks out with `fetch-depth: 0`, so it is unaffected; a
+- **Three suites need historical commits.** `gate-incremental-test.py` (H1, `3caf6b1`),
+  `gate-auto-test.py` (`AutoByteIdentity`, `11209ed`) and, since 0.45.0,
+  `gate-profiles-test.sh` (the cross-version marker check, 0.44.0 at `e2da78f`) fail on
+  a shallow clone, saying the commit is absent. CI checks out with `fetch-depth: 0`, so it is unaffected; a
   contributor's shallow clone is not. Revisit if a shallow checkout ever runs
   `npm test`. (Codex edge-case review of the auto profile, 2026-12-16) **Priority:** P4
 
