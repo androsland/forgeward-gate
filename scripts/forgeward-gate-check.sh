@@ -271,14 +271,14 @@ JSON
 # us. Claude's UserPromptExpansion uses exit 2 + stderr. Codex UserPromptSubmit accepts
 # the top-level decision/reason shape and keeps exit 0 for a handled decision.
 block_ship() {
-  local r="forgeward gate: ship halted — the reviewers have not returned VERDICT: PASS on the current code. Run the forgeward gate first; on PASS it writes the marker, then hands off to ship when that skill is installed."
+  local r="forgeward gate: ship halted — could not confirm a fresh gate marker for the current code. Ask your AI to run Forgeward in this chat, or invoke \$gate. A successful gate writes the marker required to proceed."
   if [ "$mode" = "prompt-submit" ]; then
     r="${r//\\/\\\\}"; r="${r//\"/\\\"}"
     printf '{"decision":"block","reason":"%s"}\n' "$r"
     exit 0
   fi
-  echo "forgeward gate: /ship halted — the reviewers have not returned VERDICT: PASS on the current code." >&2
-  echo "Run /forgeward:gate first. It fires the relevant read-only reviewers and, on PASS, writes the marker — then ships in the same motion if gstack's /ship is installed." >&2
+  echo "forgeward gate: /ship halted — could not confirm a fresh gate marker for the current code." >&2
+  echo "Ask your AI to run Forgeward in this chat, or invoke /forgeward:gate. A successful gate writes the marker required to proceed." >&2
   exit 2
 }
 

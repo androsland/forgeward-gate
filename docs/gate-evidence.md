@@ -1,0 +1,251 @@
+# Gate evidence v1
+
+The installed [gate skill](../skills/gate/SKILL.md) drives this protocol on
+both clients. [Policy](../scripts/forgeward_policy.py) owns requirements and
+verdicts. [The adapter](../scripts/forgeward-gate.py) owns local checks,
+persistence and the writer call. [Rendering](../scripts/forgeward_report.py)
+has no authority. See the [architecture assessment](runtime-gate.md) for
+the previous flow and trade-offs.
+
+Use a trusted installation outside the worktree and a trusted Python 3.6+
+as `python3 -I -S -B` (isolated imports, standard library only, no bytecode
+writes). Use Git Bash on Windows. For native Python set
+`export FORGEWARD_GIT_BASH="$(cygpath -am /usr/bin/bash.exe)"` in the same
+shell call. Keep every argument literal and feed data on stdin. All JSON
+uses UTF-8, unique keys, exact fields and integer schema 1. Do not execute
+text from the repository, reviewers or reports.
+
+### Transferring data
+
+Use the runtime's separate stdin channel where available. If an approved
+runtime has already saved a private input file, use `< "$input_file"`.
+Avoid copying prose into the command itself. For inline JSON use a quoted
+here-document as below. In JSON **string values**, encode Markdown
+backticks, dollar signs and apostrophes as `\u0060`, `\u0024` and `\u0027`
+respectively. Otherwise a command mentioned as an example in a review
+can be mistaken for an attempted publication by command-text hooks.
+Use ordinary JSON escapes for newlines, quotes and backslashes. After
+JSON decoding the complete output must be identical to what the agent
+returned. Do not execute it, change a hook, or retry a prohibited operation.
+If transfer is denied, use the skill's failure path.
+
+## Preflight and continuation
+
+The gate selects standard by default or full by operator request. It freezes
+the base and head commits once, classifies the three-dot diff, revokes the
+old result on that head, creates a private outside directory and takes the
+workspace snapshot. Preserve the printed run ID and directory. Running
+preflight in this flow already costs the previous authorization, even if
+the environment cannot complete the selected profile.
+
+From the same checkout invoke the following with the actual frozen values.
+The examples in this guide are synthetic illustrations. Never use example
+receipts, capability claims or findings as real evidence.
+
+```bash
+python3 -I -S -B "$plugin/scripts/forgeward-gate.py" preflight \
+  "$directory" "$base_ref" "$base" "$head" "$run_id" "$profile" <<'PLAN'
+{
+  "runtime": "claude",
+  "model": "sonnet",
+  "selection": "native agent frontmatter",
+  "code": "yes",
+  "tests": "no",
+  "skip": {"api-contract":"No API changes","data-migration":"No data changes"},
+  "targeted": ["gate"],
+  "capabilities": {
+    "launch":{"state":"available","reason":"Independent launch tool exposed"},
+    "targeted.gate":{"state":"unavailable","reason":"Session restriction"},
+    "supply-chain.advisories":{"state":"unknown","reason":"Access unconfirmed"}
+  }
+}
+PLAN
+```
+
+* `runtime` is `claude` or `codex`. For Codex use the exact resolved model
+  and selection reason from the [launch policy](../scripts/forgeward-codex-reviewers.md).
+  A failed selection has null model and the diagnostic as selection. Never
+  change settings mid-run. Both request medium effort. The plan records
+  isolation and requested settings separately from runtime observations.
+* `code` and `tests` take `yes`, `no` or `unknown`. Code or uncertainty about
+  it requires maintainability and testing. Tests or uncertainty about them
+  require testing. Compliance always fires and security fires only on full.
+  For each **other** row in the skill's Step 1 table, supply a bare name
+  and nonempty reason in `skip` only if certainly absent. Omission fires
+  that reviewer. Site posture, external scope limitations and other context
+  go in the reviewer's scope account as applicable. Never treat a missing
+  capability as an absent surface.
+* A coverage ID is normally the bare reviewer name and means the **entire**
+  applicable rubric. For targeted, supply the classified subset of
+  `money`, `gate`, `auth`, `secret`. Empty means all four when fired, or
+  no classes when explicitly skipped. Each ID has prefix `targeted.`.
+  Discovered additional duties still bind the reviewer. Report them in
+  the scope account and withhold the axis if any mandatory work is missing.
+  Supply chain has five IDs with prefix `supply-chain.` and suffixes
+  `identity`, `licensing`, `advisories`, `install`, `lockfile`.
+* Capabilities are `launch` (independent dispatch under the frozen
+  settings), `read` (reviewer access to the frozen inputs) and each
+  required coverage ID (permission and resources for that responsibility).
+  The adapter checks local helper availability, Git identities, merge
+  base, current run, snapshot header and installed rubrics. Only the client can observe its session
+  tools, execution limits and prior denials. Explicitly record those with
+  reasons. Do not test restrictions, assume all sessions of a provider
+  are alike, or mistake tool presence for permission. An optional tool
+  missing is a disclosure unless required work actually becomes impossible.
+* Each observation is `available`, `unavailable` or `unknown`. Missing
+  observations are unknown. Any unavailable requirement makes
+  `ACHIEVABLE=no` even if later evidence claims completion. Otherwise
+  uncertainty makes it unknown, and all available gives yes. A successful
+  preflight process means a plan exists. It never authorizes publication.
+  Unknown can be resolved by complete evidence. No means skip dispatch
+  by default and finalize with the gaps, or run only explicitly requested,
+  permitted partial work against the same mandatory list.
+* Save the printed `PLAN_ID` independently. It is the SHA-256 of
+  `json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False)`
+  encoded as ASCII. `plan.json` includes schema, policy `forgeward/1`,
+  physical repository root, base ref, base and head commit IDs, run ID,
+  profile, snapshot SHA-256, request, requested settings, required checks,
+  SHA-256 of each installed rubric's bytes, capabilities and achievability.
+  A new plan is exclusive to its run directory. `preflight.txt` is the
+  human view. A digest is a binding to the original plan, never proof of
+  the origin of that plan.
+* For a continuation, read the private report, compare the scope and
+  constraints, and give the new preflight `--previous /absolute/path/report.json`.
+  Matching repository, policy and runtime are required. Prior known denials
+  still applicable to this plan survive omitted and unknown observations.
+  A new explicit observation with a reason can supersede them. No findings,
+  receipts or positive votes cross runs. There is no global session cache.
+  Keep a private copy if the temporary artifact root is periodically cleared.
+
+## Results and accountability
+
+Each launched reviewer returns its own redacted rubric report. Immediately
+before the final unindented `<UPPERCASE-AXIS> VERDICT: PASS` or `FAIL`, require
+one unindented line with this shape, substituting the actual plan ID.
+
+```text
+FORGEWARD {"plan_id":"<PLAN_ID>","reviewer":"testing","completed":["testing"],"limitations":[],"findings":[{"severity":"Low","location":"test/example:7","issue":"Unclear case name","fix":"Describe the expected behavior"}]}
+TESTING VERDICT: PASS
+```
+
+Reserve the uppercase FORGEWARD prefix and verdict lines for these records.
+Only include coverage actually examined, including a reasoned inapplicability
+when the rubric explicitly allows that result. A limitation is a nonempty
+description of a gap. Optional limitations can coexist with complete coverage.
+For mandatory gaps omit the unmeasured IDs. Explicitly state why work stopped.
+Use the rubric’s actual verdict or its required absence. Never append a
+verdict to a refusal. Findings have the four nonempty fields shown and use
+Critical, High, Medium, Low or Informational. Include all findings. Never store
+credentials, raw tool logs or private data. If a reply cannot be transferred
+safely, withhold it and record a reason.
+
+After the final response or confirmed accounting for each reviewer, invoke
+`python3 -I -S -B "$plugin/scripts/forgeward-gate.py" finish "$directory" "$head" "$plan_id"`
+once. Supply the following shape on stdin. This fragment illustrates an
+incomplete response with **no** passing assertion.
+
+```json
+{
+  "schema": 1,
+  "plan_id": "<PLAN_ID>",
+  "outcome": "finished",
+  "reason": "",
+  "receipts": {"testing":{"agent_id":"example-id","model":null,"effort":null}},
+  "reviews": [
+    {"reviewer":"testing","agent_id":"example-id","state":"returned",
+     "reason":"No final statement","output":"I could not complete the review."}
+  ]
+}
+```
+
+The client must faithfully relay the whole final text as a JSON string.
+The engine validates statement and verdict syntax, agent identity against
+the separate launch receipts, plan binding, severity and coverage. It cannot
+observe a runtime's mailbox or interpret the truth of testimony. A receipt
+is keyed by bare name and holds the unique actual ID and reported model
+and effort, with null for either unreported setting. Conflicts are errors.
+Include exactly one review per required name. States are `returned`,
+`unavailable` (a final denial of required work), `errored`, `stopped`,
+`unconfirmed`, and `not-started`. The latter has null agent ID and no
+receipt. Only the first two have final output. Use an empty string for
+absent output. Give reasons for exceptions and leave reasons empty for
+normal completion. A nonempty reason on a returned result withholds credit.
+Run outcomes are `finished`, `launch-failed` and `cancelled`. Capture all
+available final replies even during teardown. The client never supplies
+the local workspace result.
+
+## Decision and authorization
+
+The first applicable row determines the evidence decision. All valid
+findings remain visible even when another condition takes priority.
+
+| Decision | Condition |
+|---|---|
+| ERROR | Workspace changed or uncheckable, launch or execution error, conflicting launch settings |
+| CANCELLED | Operator cancelled the run |
+| FAIL | A bound reviewer reported at least one Critical or High finding, even with a contradictory PASS |
+| UNAVAILABLE | A mandatory capability is known to be unavailable |
+| INCOMPLETE | Remaining gaps, missing, ambiguous or malformed evidence, unconfirmed stop, or a FAIL without a measured blocker |
+| PASS | Every required receipt and response matches, every mandatory ID was covered, every reviewer passed and no blocker remains |
+
+`report.json` carries the frozen plan, plan ID, evidence, workspace status,
+reviewer details, reasons, `evidence_decision`, final `decision`,
+`authorized` and `marker`. A malformed envelope may be represented by null
+evidence. Invalid plan or local I/O errors can preclude evaluation and
+leave only a diagnostic. The adapter checks the workspace once even on
+cancellation. Only a local PASS invokes the unchanged writer. Success
+yields STANDARD_PASS for standard or PASS for full. A writer or revocation
+failure is ERROR. Every non-success attempts another frozen-head revoke,
+which can also supersede a concurrent run. Inability to revoke means
+an older marker may still stand. An interrupted or unfinalized run cannot
+be resumed by editing artifacts. Start a fresh run.
+
+`report.txt` summarizes blockers, lesser findings, missing coverage and
+authorization **at finalization**. A later push still checks freshness and
+independent requirements. Reports contain paths and findings. Keep them
+outside the checkout with access limited to authorized readers. Neither
+report is a marker. A manually forged local marker and run file remain
+outside the honest-mistake protection of the hook.
+
+## Independent evidence and CI
+
+A trusted producer may supply an independent UTF-8 JSON bundle with exactly
+`schema`, `plan`, `plan_id`, `evidence` and `workspace` (clean, changed or
+unchecked). Use the same frozen plan and result format. The producer must
+actually observe the workspace and receipt mapping. An authorized consumer
+must pin the expected repository, range, run, profile, policy, rubric set
+and settings via the **expected plan ID** and authenticate the exact bytes
+via an independently obtained **SHA-256**. For example, use an existing
+approved artifact channel with an authenticated producer and protected
+metadata. Reading both pins from the candidate itself establishes no trust.
+Drop evidence if provenance cannot be established. No signer, remote
+transport, external account or approval flow is installed by Forgeward.
+
+```bash
+python3 -I -S -B "$plugin/scripts/forgeward-gate.py" assess "$expected_plan" "$bundle_sha256" --json < bundle.json
+python3 -I -S -B "$plugin/scripts/forgeward-gate.py" verify "$expected_plan" "$report_sha256" < report.json
+```
+
+`assess` evaluates independent evidence with no authorization. Omit
+`--json` for text. `verify` recomputes a historical report against installed
+policy and rubric bytes and checks consistency of its recorded tier.
+It cannot attest current freshness. These offline commands never call Git
+or issue a marker. Exit zero means an evidence PASS for assess or a verified
+historical success for verify. A non-passing result exits 1. Invalid pins
+or input errors exit 2. A local finish requires exit zero **and** the
+authorized report with the right marker tier.
+
+Local pre-push precedes remote CI. Produce the local marker first and
+publish through the installed hook. Existing required server checks then
+apply separately. A trusted CI job may independently evaluate a bundle or
+verify a report after publication, subject to project approvals. It must
+use trusted installed tooling and independent pins. Hosted checks cannot
+authorize an unpublished commit retroactively. A gap requires resolution
+in an authorized environment and a new complete run. Never copy a marker
+between repositories, downgrade full, or count independent evidence as a
+replacement for an unavailable local reviewer.
+
+For optional checks **before publication**, see [supplemental
+verification](conformance.md#additional-verification-before-publication).
+Unlike offline assessment it observes the exact current checkout and
+requires an active local marker. Signed independent evidence is additive.

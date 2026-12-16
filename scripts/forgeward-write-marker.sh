@@ -2,7 +2,7 @@
 # forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full>
 # forgeward-write-marker.sh --revoke <reviewed-head>
 #
-# Called by the /forgeward:gate skill ONLY after every fired reviewer returned
+# Called by the local gate finalizer ONLY after every fired reviewer returned
 # "<AXIS> VERDICT: PASS". Writes the PASS marker, keyed by branch under the repo's COMMON
 # git dir (`git rev-parse --git-common-dir`, shared by every linked worktree, so a marker
 # written in one worktree is found by a push evaluated from another) and never committed.
@@ -104,7 +104,7 @@ if [ "${1:-}" = "--revoke" ]; then
 else
   [ "$#" -eq 6 ] || usage
   base="$1"; fired="$2"; reviewed_base_arg="$3"; reviewed_head_arg="$4"; run_id="$5"; profile="$6"
-  # The skill owns the verdicts. Require a consistent profile and bare reviewer
+  # The gate engine owns the verdicts. Require a consistent profile and bare reviewer
   # names so a missing full verdict cannot silently become a standard receipt.
   case "$profile" in
     standard) result=STANDARD_PASS ;;
