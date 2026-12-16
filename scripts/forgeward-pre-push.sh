@@ -324,14 +324,23 @@ is_fresh() { # is_fresh <branch> <tip>
   return "$rc"
 }
 snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
-  local base stored cur fired result
+  local base stored cur fired result security
   result="$(marker_get "$1" '.result')" || return 1
   fired="$(marker_get "$1" '.fired')" || return 1
+  security="$(marker_get "$1" '.security')" || return 1
   [[ "$fired" =~ ^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$ ]] || return 1
   [[ ",$fired," = *,compliance,* ]] || return 1
   case "$result" in
     STANDARD_PASS) [[ ",$fired," != *,security,* ]] || return 1 ;;
     PASS) [[ ",$fired," = *,security,* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  # The advisory field is only cross-checked against the result. An absent one is a
+  # marker written before 0.44 and is allowed with today's reminder.
+  case "$security" in
+    '') ;;
+    passed) [ "$result" = PASS ] || return 1 ;;
+    not-requested|known-unavailable|refused) [ "$result" = STANDARD_PASS ] || return 1 ;;
     *) return 1 ;;
   esac
   base="$(marker_get "$1" '.base')";        [ -n "$base" ]   || return 1
@@ -341,6 +350,7 @@ snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
   run_is_current "$1" "$2" || return 1
   # Publish the tier only after checking this very same private snapshot.
   fresh_result="$result"
+  fresh_security="$security"
 }
 
 blocked=()
@@ -405,10 +415,12 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${remote_ref:-}
   # iff some local branch's marker attests THIS commit: check every local branch whose tip
   # is <local_sha>, plus the destination branch name. No attesting marker -> fail closed.
   gated=
+  gated_security=
   for b in $(git for-each-ref --format='%(refname:short)' --points-at "$local_sha" refs/heads/ 2>/dev/null) "$rbranch"; do
     [ -n "$b" ] || continue
     if is_fresh "$b" "$local_sha"; then
       gated="$fresh_result"
+      gated_security="$fresh_security"
       # A full receipt on another eligible branch supersedes the reminder.
       [ "$gated" = PASS ] && break
     fi
@@ -416,7 +428,14 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${remote_ref:-}
   case "$gated" in
     PASS) ;;
     STANDARD_PASS)
-      printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review is missing. Run /forgeward:gate --full ASAP.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
+      case "$gated_security" in
+        refused)
+          printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
+        known-unavailable)
+          printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
+        *)
+          printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review is missing. Run /forgeward:gate --full ASAP.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
+      esac ;;
     *) blocked+=("$rbranch @ ${local_sha:0:12}") ;;
   esac
 done

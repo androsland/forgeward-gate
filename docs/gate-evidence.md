@@ -31,7 +31,7 @@ If transfer is denied, use the skill's failure path.
 
 ## Preflight and continuation
 
-The gate selects standard by default or full by operator request. It freezes
+The gate selects auto by default, or standard or full by operator request. It freezes
 the base and head commits once, classifies the three-dot diff, revokes the
 old result on that head, creates a private outside directory and takes the
 workspace snapshot. Preserve the printed run ID and directory. Running
@@ -219,6 +219,11 @@ FORGEWARD {"plan_id":"<PLAN_ID>","reviewer":"testing","completed":["testing"],"l
 TESTING VERDICT: PASS
 ```
 
+The statement may carry one more key, `denied`: an array of coverage IDs from the
+reviewer's own required set, or `launch` or `read`, naming the mandatory capability the
+runtime denied it. It is optional for every reviewer and changes nothing for any
+reviewer except an auto plan's `security` (see Auto profile). Omit it otherwise.
+
 Reserve the uppercase FORGEWARD prefix and verdict lines for these records.
 Only include coverage actually examined, including a reasoned inapplicability
 when the rubric explicitly allows that result. A limitation is a nonempty
@@ -322,6 +327,55 @@ identify every private value, so reviewers must redact at the source.
 Rejected envelopes can leave safe findings and diagnostics without enough
 evidence for offline replay. A non-replayable report cannot serve as proof.
 
+## Auto profile
+
+`auto` is a third value of `profile`. It requires the same reviewers as `full`, and
+its plan alone carries one more key, `conditional`, which is part of `PLAN_ID`:
+
+```json
+"conditional": {"security": {"preflight": "launch", "reason": "Not known unavailable"}}
+```
+
+`preflight` is `skip` exactly when the plan's `security` capability is `unavailable`
+(a session or operator restriction, or a denial carried by `--previous`), and `reason`
+is then that capability's reason. A carried security denial is honoured only when the
+runtime and the requested model both match the run that recorded it, and only when
+that run's security reviewer named the denial itself. `--full` never honours one. A
+skipped `security` is not on the `LAUNCH=` line, the client marks it `not-started`
+with the recorded reason, and `ACHIEVABLE` ignores its denial. A standard or full plan
+has no `conditional` key and can never fall back; editing the key breaks the digest.
+
+The engine certifies a `STANDARD_PASS` fallback only when every other required
+reviewer is a complete pass and `security` is one of these:
+
+* **refused.** The client recorded the row `unavailable` with a nonempty reason; the
+  reviewer's final reply has the `FORGEWARD` line last and no verdict line; its
+  `completed` leaves out `security`; its `denied` names `security`; it states at
+  least one limitation; and no finding is Critical or High.
+* **known unavailable.** The plan says `skip` and the row is `not-started` with the
+  plan's recorded reason, with no receipt.
+
+A complete `security` pass earns `PASS`. A Critical or High finding in any state is
+FAIL. Everything else about `security` is a result decided as under `full`, except
+that an auto run never ends UNAVAILABLE on it: a malformed or plain-text reply,
+`unavailable` without a `denied` naming `security`, `denied` naming something else,
+a FAIL verdict without a measured blocker, a missing reply, errored, stopped or
+unconfirmed all leave the run INCOMPLETE or ERROR with no marker. Another reviewer
+unavailable still gives UNAVAILABLE.
+
+The report gains `security`, for auto plans only: `{"status", "reason"}` with `status`
+`passed`, `refused`, `known-unavailable` or null for no credit. The marker stays
+schema 6 and gains the advisory `security` field: `passed` with `PASS`, and with
+`STANDARD_PASS` one of `not-requested`, `known-unavailable` or `refused`. A fallback
+marker's `fired` leaves out `security`. Both hooks only check the field for consistency
+with `result`, and read an absent field as a marker from before 0.44.
+
+Cannot see: a security reviewer that quietly does a shallow review instead of
+refusing earns PASS. A reviewer that states `denied` for a review it merely did not
+finish earns `STANDARD_PASS`, never more than the standard profile. An unstructured
+refusal is malformed and ends INCOMPLETE; `--standard` or a recorded restriction keeps
+such an environment moving.
+
 ## Decision and authorization
 
 The first applicable row determines the evidence decision. All valid
@@ -343,8 +397,9 @@ evidence. A failed read of the evidence stream is an execution error.
 An empty stream that was read successfully is missing evidence. Invalid
 plans or local I/O errors can preclude evaluation and leave only a
 diagnostic. The adapter checks the workspace once even on
-cancellation. Only a local PASS invokes the unchanged writer. Success
-yields STANDARD_PASS for standard or PASS for full. A writer or revocation
+cancellation. Only a local PASS invokes the writer. Success
+yields STANDARD_PASS for standard or PASS for full, and for auto whichever
+tier its `security` status earned. A writer or revocation
 failure is ERROR. After the snapshot every non-success attempts another frozen-head revoke,
 which can also supersede a concurrent run. Inability to revoke means
 an older marker may still stand. A setup failure after initial revocation

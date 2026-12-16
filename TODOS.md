@@ -2307,6 +2307,32 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   field for the posture that both clients send and the plan binds, which is a contract
   change for the skill and the host. (Codex outside voice on feat/incremental-rerun,
   2026-12-16) **Priority:** P2
+- **`observe` does not compare the marker's `security` value with the report's.** It
+  derives the tier and `fired` from the marker's field, so `passed` against a fallback
+  report fails, but `refused` and `known-unavailable` can be swapped without notice.
+  Both are standard-tier, so the only effect is the reminder's wording. Pass the report's
+  `security.status` into `observe` and require equality. (auto profile review,
+  2026-12-16) **Priority:** P3
+- **Low findings from the passing full gate on `feat/incremental-rerun` at `5b9794e`,
+  not fixed there.** Filed here because a commit on that branch would have re-gated it.
+  (maintainability and api-contract reviewers, 2026-12-16) **Priority:** P3
+  - The ledger field lists in `scripts/forgeward-gate.py` (`ENTRY`, `STARTED`,
+    `FINISHED`, `HISTORICAL`) are space-separated strings split at the call site, with
+    nothing tying them to the code that writes the entries. Define them beside the
+    ledger writer.
+  - The plan and report gained the optional `reuse` section, the `reused` row field and
+    new report lines without a schema bump. They appear only when `--previous` or
+    `--fresh` is given, so a 0.42 caller sees no change, but a strict parser of report
+    text would. Say so in the 0.43.0 CHANGELOG entry.
+- **The auto profile's live run (plan test 14) has not been done.** Run
+  `live-test/conformance.py run claude --live --profile auto` on the documentation
+  fixture and record the launch count and wall-clock against `--standard`. Expected
+  PASS with `security: passed`. (auto profile build, 2026-12-16) **Priority:** P2
+- **`security` empty string reads as an absent marker field.** The hooks' `marker_get`
+  returns empty for both, so a hand-edited `"security": ""` is allowed like a pre-0.44
+  marker. It cannot raise the tier: the field is advisory and `result` decides. Telling
+  them apart needs a second reader arm, which CLAUDE.md forbids. (auto profile build,
+  2026-12-16) **Priority:** P4
 
 ## Enforcement boundary
 

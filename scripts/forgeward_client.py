@@ -74,8 +74,10 @@ in the form <UPPERCASE-AXIS> VERDICT: PASS or <UPPERCASE-AXIS> VERDICT: FAIL.
 Respect the rubric's required absence of a verdict. The statement has plan_id,
 reviewer, completed, limitations and findings. Completed covers only duly
 assessed coverage IDs. State limitations and omit unmeasured IDs. Include all
-findings with severity, location, issue and fix. Do not synthesize a verdict
-or invent coverage for a refusal.
+findings with severity, location, issue and fix. A reviewer whose mandatory
+capability the runtime denied may add denied, an array naming coverage IDs of
+its own required set, or launch or read. Do not synthesize a verdict or invent
+coverage or a denied field for a refusal.
 
 Track unique agent IDs from launch receipts. Wait for recorded agents to
 return final output, following Step 2c on waits and stops. A failed launch
@@ -94,7 +96,9 @@ with null for each unreported field. Reviews is an array with exactly one row
 per required name. Each row contains reviewer, agent_id, state, reason and
 output. States are returned, unavailable, errored, stopped, unconfirmed and
 not-started. Use null agent_id and no receipt for not-started. Only returned
-and unavailable may have final output. Preserve the whole final text verbatim
+and unavailable may have final output. Use unavailable only for a final reply
+whose own statement names the denied capability in denied, never on your own
+reading of a refusal. Preserve the whole final text verbatim
 as a JSON string including line breaks, with an empty string for absent output.
 Leave reasons empty on normal completion and give nonempty reasons for
 exceptions. Supply no workspace result or authorization.

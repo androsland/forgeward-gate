@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full>
+# forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full> [security-status]
 # forgeward-write-marker.sh --revoke <reviewed-head>
 #
 # Called by the local gate finalizer ONLY after every fired reviewer returned
@@ -74,7 +74,7 @@ set -euo pipefail
 # last one was a complete bypass of an ambiguity guard before it was pinned.
 export LC_ALL=C
 usage() {
-  printf 'usage: forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full>\n' >&2
+  printf 'usage: forgeward-write-marker.sh <base-ref> <fired-csv> <reviewed-base> <reviewed-head> <run-id> <standard|full> [not-requested|known-unavailable|refused]\n' >&2
   printf '       forgeward-write-marker.sh --revoke <reviewed-head>\n' >&2
   exit 64
 }
@@ -102,7 +102,7 @@ if [ "${1:-}" = "--revoke" ]; then
   case "$reviewed_head_arg" in ''|-*) usage ;; esac
   full_id "reviewed head" "$reviewed_head_arg"
 else
-  [ "$#" -eq 6 ] || usage
+  { [ "$#" -eq 6 ] || [ "$#" -eq 7 ]; } || usage
   base="$1"; fired="$2"; reviewed_base_arg="$3"; reviewed_head_arg="$4"; run_id="$5"; profile="$6"
   # The gate engine owns the verdicts. Require a consistent profile and bare reviewer
   # names so a missing full verdict cannot silently become a standard receipt.
@@ -118,6 +118,20 @@ else
     echo "forgeward: invalid reviewers for $profile profile. Both require compliance. Only full requires and accepts security." >&2
     exit 64
   fi
+  # The optional seventh argument says why a standard marker lacks the vulnerability review.
+  # It is advisory: the hooks only cross-check it against the result, never decide on it alone.
+  case "$profile" in
+    full) [ "$#" -eq 6 ] || usage; security=passed ;;
+    standard)
+      if [ "$#" -eq 6 ]; then
+        security=not-requested
+      else
+        case "$7" in
+          not-requested|known-unavailable|refused) security="$7" ;;
+          *) usage ;;
+        esac
+      fi ;;
+  esac
   # Dash-led values are refused before git sees them: `git rev-parse` would read one as
   # an option.
   for _a in "$base" "$reviewed_base_arg" "$reviewed_head_arg" "$run_id"; do
@@ -414,6 +428,7 @@ content="$(cat <<EOF
   "run_id": "$run_id",
   "diff_hash": "$hash",
   "fired": "$fired",
+  "security": "$security",
   "environment": $env_json
 }
 EOF
@@ -511,5 +526,9 @@ gc_markers 2>/dev/null || true
 
 echo "forgeward gate: $result marker written for '$branch' @ ${reviewed_head:0:8} (substantive-diff hash ${hash:0:12})"
 if [ "$result" = STANDARD_PASS ]; then
-  echo "forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP." >&2
+  case "$security" in
+    refused) echo "forgeward: STANDARD_PASS only. The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can." >&2 ;;
+    known-unavailable) echo "forgeward: STANDARD_PASS only. The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can." >&2 ;;
+    *) echo "forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP." >&2 ;;
+  esac
 fi

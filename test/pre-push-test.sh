@@ -779,6 +779,68 @@ p43_bw="$(cd "$RX" && "$WRITE" main privacy,compliance,security "$XB" "$XTL" "$X
          "A: write=$p43_awrc push=$p43_arc ($p43_aw / $p43_aout) B: write=$p43_bwrc push=$RC ($p43_bw / $OUT)"
 git -C "$RX" checkout -q main >/dev/null 2>&1
 
+# P44: the marker's advisory `security` field (0.44.0). The hook reads it only for consistency
+# with `result`, and an absent field is a marker from before 0.44.
+write_std() { # write_std <base-ref> <fired-csv> [security-status]
+  local head run
+  head="$(git rev-parse HEAD)"
+  run="$("$WRITE" --revoke "$head" | sed -n 's/^RUN_ID=//p')"
+  "$WRITE" "$1" "$2" "$(git rev-parse "$1")" "$head" "$run" standard ${3:+"$3"}
+}
+set_security() { # set_security <branch> <value>|--delete: rewrite the marker's field in place
+  local file; file="$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/forgeward-gate-markers/$1.json"
+  if [ "$2" = --delete ]; then jq 'del(.security)' "$file" > "$file.t"; else jq --arg v "$2" '.security=$v' "$file" > "$file.t"; fi
+  mv "$file.t" "$file"
+}
+git -C "$R" checkout -qb p44 main; echo p44 > "$R/p44.txt"; git -C "$R" add p44.txt; git -C "$R" commit -qm p44
+SHA_P44="$(git -C "$R" rev-parse HEAD)"
+P44IN="refs/heads/p44 $SHA_P44 refs/heads/p44 $ZERO"$'\n'
+( cd "$R" && write_std main testing,compliance refused >/dev/null 2>&1 )
+pp "$R" "$P44IN"
+{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can."*) true ;; *) false ;; esac; } \
+  && ok "P44: STANDARD_PASS with security=refused -> push allowed with the refused reminder" \
+  || nok "P44: refused reminder" "rc=$RC out=$OUT"
+set_security p44 known-unavailable
+pp "$R" "$P44IN"
+{ [ "$RC" = 0 ] && case "$OUT" in *"could not run here (known unavailable). Run /forgeward:gate --full where it can."*) true ;; *) false ;; esac; } \
+  && ok "P44: security=known-unavailable -> its own reminder" \
+  || nok "P44: known-unavailable reminder" "rc=$RC out=$OUT"
+set_security p44 not-requested
+pp "$R" "$P44IN"
+{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review is missing. Run /forgeward:gate --full ASAP."*) true ;; *) false ;; esac; } \
+  && ok "P44: security=not-requested -> today's reminder" \
+  || nok "P44: not-requested reminder" "rc=$RC out=$OUT"
+set_security p44 --delete
+pp "$R" "$P44IN"
+{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review is missing. Run /forgeward:gate --full ASAP."*) true ;; *) false ;; esac; } \
+  && ok "P44: a schema-6 marker without the field (pre-0.44) -> allowed with today's reminder" \
+  || nok "P44: absent field" "rc=$RC out=$OUT"
+set_security p44 passed
+pp "$R" "$P44IN"
+[ "$RC" = 1 ] && ok "P44: STANDARD_PASS with security=passed is not fresh -> BLOCKED" \
+  || nok "P44: STANDARD_PASS with passed" "rc=$RC out=$OUT"
+set_security p44 bogus
+pp "$R" "$P44IN"
+[ "$RC" = 1 ] && ok "P44: an unknown security value is not fresh -> BLOCKED" \
+  || nok "P44: unknown security value" "rc=$RC out=$OUT"
+git -C "$R" checkout -q main >/dev/null 2>&1
+git -C "$R" checkout -qb p44f main; echo p44f > "$R/p44f.txt"; git -C "$R" add p44f.txt; git -C "$R" commit -qm p44f
+SHA_P44F="$(git -C "$R" rev-parse HEAD)"
+P44FIN="refs/heads/p44f $SHA_P44F refs/heads/p44f $ZERO"$'\n'
+( cd "$R" && write_marker main testing,compliance,security >/dev/null 2>&1 )
+pp "$R" "$P44FIN"
+[ "$RC" = 0 ] && ok "P44: PASS with security=passed -> allowed" || nok "P44: PASS with passed" "rc=$RC out=$OUT"
+for v in refused known-unavailable not-requested bogus; do
+  set_security p44f "$v"
+  pp "$R" "$P44FIN"
+  [ "$RC" = 1 ] && ok "P44: PASS with security=$v is not fresh -> BLOCKED" \
+    || nok "P44: PASS with $v" "rc=$RC out=$OUT"
+done
+set_security p44f --delete
+pp "$R" "$P44FIN"
+[ "$RC" = 0 ] && ok "P44: a PASS marker without the field (pre-0.44) -> allowed" || nok "P44: PASS without field" "rc=$RC out=$OUT"
+git -C "$R" checkout -q main >/dev/null 2>&1
+
 [ "$CAPTURE_LEAK" = 0 ] \
   && ok "all captured hook stdout/stderr and the bypass log omit the planted credential value" \
   || nok "captured output/log credential non-disclosure" "a captured channel contained the planted value"

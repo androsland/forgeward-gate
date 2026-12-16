@@ -119,3 +119,14 @@ boundary. Deterministic verdicts cannot make scoping, launch observations or
 reviewer testimony truthful. Prefer explicit uncertainty over a static
 provider denylist or file-extension-only routing. Retain the current
 fail-closed race behavior and expose publication as a point-in-time result.
+
+## Auto profile (0.44.0)
+
+`auto` is the default profile. It requires the full set and keeps the security
+reviewer on condition: launched unless the plan records it known unavailable, and
+credited as `STANDARD_PASS` only on the reviewer's own structured denial or the plan's
+own skip. The shared engine certifies it, the writer takes the security status as an
+optional seventh argument, and both hooks only check the new marker field for
+consistency with the result. The design, decisions and cannot-see list are in
+`docs/auto-profile-design.md` and `docs/gate-evidence.md` (Auto profile). Explicit
+`--standard` and `--full` keep their 0.43.0 plans and reports byte for byte.

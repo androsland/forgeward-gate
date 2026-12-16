@@ -5,6 +5,44 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — `auto` is the default gate profile: security runs unless it is known unavailable or refuses in a structured form
+
+**Date:** 2026-12-16 · **Version:** 0.44.0 (unreleased)
+
+Settled design; the plan and its reasoning are `docs/auto-profile-design.md`. 0.35.0
+made the vulnerability review opt-in only so that an environment that cannot do it
+would not block work. Auto keeps that and runs the review everywhere else.
+
+- **Three profiles.** `auto` (default) requires the full set; `--standard` and
+  `--full` keep their 0.43.0 plans and reports byte for byte
+  (`test/gate-auto-test.py` compares them with the engine at `11209ed`).
+- **The fallback needs the reviewer's own statement.** Only an auto plan carries
+  `conditional.security`, part of `PLAN_ID`. A `STANDARD_PASS` fallback is credited
+  only for a reply in the existing no-verdict shape whose optional `denied` array
+  names `security`, with a nonempty client reason, a limitation, `security` left out of
+  `completed` and no Critical or High finding; or for a plan-recorded skip. A
+  client's `unavailable` label alone earns nothing, because under auto it would
+  otherwise turn a mislabelled unfinished review into a pass.
+- **An uncredited security reply never ends UNAVAILABLE under auto.** It is INCOMPLETE
+  (or ERROR, FAIL). Any other unavailable reviewer still gives UNAVAILABLE. This follows
+  the plan's decision table and test 4, over the looser "decided exactly as under
+  `--full`" wording of its decision 3.
+- **Carried denials.** `--previous` hints carry a security denial only from a row that
+  passes the same refusal shape, or from a recorded observation, only to an auto run, and
+  only when runtime and requested model match the run that recorded it. `--full` never
+  honours one: it is the retry.
+- **Marker.** Schema stays 6. The advisory `security` field is `passed` with `PASS`;
+  with `STANDARD_PASS` it is `not-requested`, `known-unavailable` or `refused`. A
+  fallback marker's `fired` leaves out `security`. The hooks only cross-check it, in
+  both byte-identical copies; an absent field is a pre-0.44 marker. An explicit empty
+  string reads as absent, because the hooks' shared reader cannot tell the two apart.
+- **Maintainer rulings, 2026-12-16.** (1) Build as planned, as 0.44.0. (2) One re-send for
+  every reviewer: the 0.42.1 message stays word for word and auto adds no
+  security-specific one, so an unstructured refusal is INCOMPLETE, never a fallback.
+- **Cannot see.** A security reviewer that does a shallow review instead of refusing
+  earns PASS; one that states `denied` for a review it did not finish earns
+  `STANDARD_PASS`, never more than the standard default.
+
 ## DECISION — reruns reuse earlier passes only through a per-branch ledger, one hop, within 24 hours
 
 **Date:** 2026-12-16 · **Version:** 0.43.0 (unreleased)

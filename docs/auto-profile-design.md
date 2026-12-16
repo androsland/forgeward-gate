@@ -1,7 +1,7 @@
 # Auto gate profile — plan for review
 
-Status: plan only, on `feat/auto-security-profile` (off origin/master `86ce684`). No
-code yet. Built only after review.
+Status: plan built in 0.44.0, on `feat/auto-security-profile`, stacked on
+`feat/incremental-rerun` (0.43.0).
 
 ## Why 0.35.0 made the security review opt-in, re-checked
 
@@ -231,6 +231,6 @@ Notes on the table:
 - `fix/reviewer-output-screen` (0.42.1, unmerged) adds a one-time re-send when a reply
   has neither a FORGEWARD nor a verdict line. Its fixed message ends "If you did not
   finish the review, say so and write no report", which keeps a plain refusal
-  unstructured. **Open question for you:** should auto's security re-send instead ask
-  for the structured denied shape? That would let an unstructured refusal fall back
-  instead of ending INCOMPLETE.
+  unstructured. **Ruled by the maintainer, 2026-12-16:** keep one re-send for every
+  reviewer. The 0.42.1 message stays word for word and auto adds no security-specific
+  re-send, so an unstructured refusal ends INCOMPLETE and does not fall back.

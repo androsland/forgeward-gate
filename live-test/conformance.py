@@ -1,4 +1,4 @@
-"""One explicitly requested live, standard, documentation-only gate in a fresh fixture."""
+"""One explicitly requested live, standard or auto, documentation-only gate in a fresh fixture."""
 
 import argparse
 import importlib.util
@@ -40,11 +40,11 @@ def check(condition, reason):
         raise ConformanceStop(reason)
 
 
-def handoff(runtime, scope, artifacts, plugin):
+def handoff(runtime, scope, artifacts, plugin, profile="standard"):
     gate.emit(
         "Use an existing authorized {runtime} session in the disposable fixture at\n"
         "{repository}\n\n"
-        "Run exactly one Forgeward standard gate on this synthetic documentation-only "
+        "Run exactly one Forgeward {profile} gate on this synthetic documentation-only "
         "Git fixture, through finalization only. No ship handoff, publication, edits to "
         "tracked files, new remotes, installations, permission changes or retries. "
         "Do not request additional privileges. Keep the normal sandbox and policies. "
@@ -56,12 +56,12 @@ def handoff(runtime, scope, artifacts, plugin):
         "Set FORGEWARD_ARTIFACT_ROOT for the artifact-dir command to\n"
         "{artifacts}\n"
         "Use only the staged plugin rooted at\n{plugin}\n"
-        "Read and follow this gate skill with --standard\n{skill}\n\n"
+        "Read and follow this gate skill with --{profile}\n{skill}\n\n"
         "After the session returns, enter one line with the observed exit code (0–255). "
         "Enter 0 only after normal completion. If the run could not complete, you may enter "
         "CONFORMANCE_STOP followed by a space and one of skill, permission, launch, setup, "
         "transfer, other."
-        .format(runtime=runtime, devnull=os.devnull, artifacts=artifacts, plugin=plugin,
+        .format(runtime=runtime, devnull=os.devnull, artifacts=artifacts, plugin=plugin, profile=profile,
                 skill=plugin / "skills/gate/SKILL.md", **scope)
     )
     line = sys.stdin.buffer.readline(65)
@@ -89,7 +89,7 @@ def cli_version(runtime, work, env):
     return version[1].decode("ascii")
 
 
-def inspect(root, scope, runtime):
+def inspect(root, scope, runtime, profile="standard"):
     """Recompute the evidence. Never take success from an assistant's message."""
     work = Path(scope["repository"])
     check(work == (root / "work").resolve(), "fixture moved")
@@ -106,7 +106,7 @@ def inspect(root, scope, runtime):
     directory = path.parent
     plan = policy.validate_plan(policy.parse((directory / "plan.json").read_bytes()), gate.rubrics())
     check(all(plan[key] == scope[key] for key in ("repository", "head", "base", "base_ref"))
-          and plan["profile"] == "standard" and plan["request"]["runtime"] == runtime,
+          and plan["profile"] == profile and plan["request"]["runtime"] == runtime,
           "wrong fixture, profile or runtime")
     check(plan["snapshot"] == gate.snapshot(directory, scope["head"]), "wrong snapshot")
     result = gate.recompute(saved, policy.digest(plan))
@@ -143,14 +143,18 @@ def inspect(root, scope, runtime):
         else:
             measured = any(key in row["completed"] and covered(row) for row in rows)
         outcomes[key] = dict(predicted=obs["state"], evidenced=measured)
-    return dict(decision=saved["decision"], marker=marker, model=plan["requested"]["model"],
-                plan_id=saved["plan_id"], predicted=plan["achievable"], coverage=outcomes,
-                reviewers=[dict(name=r["reviewer"], state=r["state"], receipt=bool(r["agent_id"]),
-                                verdict=r["verdict"], complete_pass=r["complete_pass"])
-                           for r in result["reviewers"]])
+    observation = dict(decision=saved["decision"], marker=marker, model=plan["requested"]["model"],
+                       plan_id=saved["plan_id"], predicted=plan["achievable"], coverage=outcomes,
+                       reviewers=[dict(name=r["reviewer"], state=r["state"], receipt=bool(r["agent_id"]),
+                                       verdict=r["verdict"], complete_pass=r["complete_pass"])
+                                  for r in result["reviewers"]])
+    if profile == "auto":
+        # Only an auto sample carries it, so a standard sample keeps its shape.
+        observation["security"] = result["security"]
+    return observation
 
 
-def run(runtime, context, host=False):
+def run(runtime, context, host=False, profile="standard"):
     require(CONTEXT.fullmatch(context), "invalid context label")
     root = Path(tempfile.mkdtemp(prefix="forgeward-live-")).resolve()
     gate.emit("Private session directory — " + root.as_posix())
@@ -180,14 +184,15 @@ def run(runtime, context, host=False):
         if host:
             failure = "could not run staged host"
             argv = [sys.executable, "-I", "-S", "-B", str(plugin / "scripts/forgeward-host.py"),
-                    runtime, "--profile", "standard"]
+                    runtime, "--profile", profile]
             sample["exit"] = subprocess.call(argv, env=env, cwd=scope["repository"])
         else:
             failure = "could not read operator response"
-            sample["exit"] = handoff(runtime, scope, artifacts, plugin)
+            sample["exit"] = handoff(runtime, scope, artifacts, plugin, profile)
         failure = "could not verify final evidence"
         os.chdir(scope["repository"])
-        sample["observation"] = inspect(root, scope, runtime)
+        sample["observation"] = (inspect(root, scope, runtime) if profile == "standard"
+                                  else inspect(root, scope, runtime, profile))
     except KeyboardInterrupt:
         sample["stop"] = "operator interrupted client, reviewer stops unconfirmed"
     except ConformanceStop as exc:
@@ -226,24 +231,38 @@ def matrix(paths, match=None, host=False):
             require(isinstance(obs, dict) and obs.get("decision") in
                     ("PASS", "FAIL", "UNAVAILABLE", "INCOMPLETE", "ERROR", "CANCELLED"),
                     "invalid sampled decision")
+            # An auto sample earns PASS with security passed, or STANDARD_PASS with its refusal.
+            security = obs.get("security")
+            status = security.get("status") if isinstance(security, dict) else None
+            auto = "security" in obs
+            uncredited = {"security"} if auto and status != "passed" else set()
+            if auto and obs["decision"] == "PASS":
+                require(status in policy.SECURITY_STATUSES and
+                        isinstance(security.get("reason"), str) and
+                        obs.get("marker") == ("PASS" if status == "passed" else "STANDARD_PASS"),
+                        "inconsistent PASS sample")
             if obs["decision"] == "PASS":
                 rows_ok = obs.get("reviewers")
                 coverage = obs.get("coverage")
-                require(obs.get("marker") == "STANDARD_PASS" and
+                require((auto or obs.get("marker") == "STANDARD_PASS") and
                         isinstance(rows_ok, list) and rows_ok and
-                        all(isinstance(row, dict) and row.get("complete_pass") is True
-                            and row.get("receipt") is True and row.get("verdict") == "PASS"
-                            and row.get("state") == "returned" for row in rows_ok) and
+                        all(isinstance(row, dict) and row.get("receipt") is True and
+                            (row.get("name") in uncredited or (
+                                row.get("complete_pass") is True and row.get("verdict") == "PASS"
+                                and row.get("state") == "returned")) for row in rows_ok) and
                         isinstance(coverage, dict) and {"compliance", "read", "launch"} <= set(coverage)
-                        and all(isinstance(v, dict) and v.get("evidenced") is True
-                                for v in coverage.values()), "inconsistent PASS sample")
+                        and all(isinstance(v, dict) and (v.get("evidenced") is True or key in uncredited)
+                                for key, v in coverage.items()), "inconsistent PASS sample")
                 names = [policy.string(row.get("name"), "sample reviewer") for row in rows_ok]
                 expected = {key.split(".", 1)[0] for key in coverage} - {"read", "launch"}
                 require(len(set(names)) == len(names) and set(names) == expected
-                        and expected <= set(policy.CONDITIONAL) | {"compliance", "testing", "maintainability"}
+                        and expected <= set(policy.CONDITIONAL) | {"compliance", "testing", "maintainability"} |
+                        ({"security"} if auto else set())
                         and obs.get("predicted") in ("yes", "unknown")
                         and all(v.get("predicted") in ("available", "unknown")
                                 for v in coverage.values()), "inconsistent PASS coverage")
+            if auto:
+                item["security"] = security
             item["gate_decision"] = obs["decision"]
             item.update(outcome=obs["decision"], model=obs["model"], predicted=obs["predicted"])
             # The host reports verified non-PASS gate decisions with exit 1.
@@ -281,6 +300,7 @@ def main():
     live.add_argument("--context", required=True, help="short non-sensitive permission/environment label")
     live.add_argument("--live", action="store_true", required=True, help="prepare an operator-run calibration")
     live.add_argument("--host", action="store_true")
+    live.add_argument("--profile", choices=("standard", "auto"), default="standard")
     summary = sub.add_parser("matrix")
     summary.add_argument("samples", type=Path, nargs="+")
     summary.add_argument("--match", nargs=3, metavar=("RUNTIME", "VERSION", "CONTEXT"))
@@ -290,7 +310,7 @@ def main():
         if not CONTEXT.fullmatch(args.context):
             live.error("context must be 1–64 ASCII letters, digits, periods, underscores or hyphens, "
                        "starting with a letter or digit")
-        return run(args.runtime, args.context, host=args.host)
+        return run(args.runtime, args.context, host=args.host, profile=args.profile)
     if args.action == "matrix":
         gate.emit(gate.encoded(matrix(args.samples, args.match, host=args.host)).decode())
         return 0

@@ -5,7 +5,28 @@ from datetime import datetime, timezone
 
 STANDARD_WARNING = "The vulnerability review is missing. Run /forgeward:gate --full ASAP."
 STANDARD_SCOPE = "The standard profile leaves vulnerability review pending."
+SECURITY_CASES = {"refused": "refused on this run", "known-unavailable": "known unavailable"}
 WAIT_FOR_CAPABILITY = "Save reviewer calls by waiting for the known gap to change before rerunning."
+
+
+def _security_warning(status):
+    case = SECURITY_CASES.get(status)
+    if case is None:
+        return STANDARD_WARNING
+    return f"The vulnerability review could not run here ({case}). Run /forgeward:gate --full where it can."
+
+
+def _security_line(report):
+    """The auto report's own line on the vulnerability review: the case and the reason."""
+    security = report.get("security")
+    if not isinstance(security, dict):
+        return None
+    status = security["status"]
+    if status == "passed":
+        return "Vulnerability review — passed"
+    if status in SECURITY_CASES:
+        return f"Vulnerability review — could not run here ({SECURITY_CASES[status]}): {_display(security['reason'])}"
+    return f"Vulnerability review — not credited ({_display(security['reason'])})"
 
 
 def _display(value):
@@ -41,9 +62,12 @@ def _utc(seconds):
 
 
 def _launch_count(plan):
-    reused = sum(d["action"] == "reuse" for d in plan["reuse"]["decisions"].values())
+    decisions = plan["reuse"]["decisions"].values()
+    reused = sum(d["action"] == "reuse" for d in decisions)
+    skipped = sum(d["action"] == "skip" for d in decisions)
     total = len(plan["required"])
-    return f"Launch {total - reused} of {total} required reviewers; reuse {reused}."
+    return (f"Launch {total - reused - skipped} of {total} required reviewers; reuse {reused}." +
+            (f" Not launched {skipped}, known unavailable." if skipped else ""))
 
 
 def _reuse(plan):
@@ -131,6 +155,12 @@ def preflight(plan, plan_id):
         lines.append(WAIT_FOR_CAPABILITY)
     elif achievable == "unknown":
         lines.append("Reviewer calls may leave mandatory coverage missing until capabilities are confirmed.")
+    conditional = plan.get("conditional")
+    if conditional:
+        known = conditional["security"]
+        lines.extend(["", "Vulnerability review — " + (
+            f"not launched, known unavailable ({_display(known['reason'])})" if known["preflight"] == "skip"
+            else "launch")])
     if plan.get("reuse"):
         lines.extend([""] + _reuse(plan))
     if plan["profile"] == "standard":
@@ -224,8 +254,11 @@ def render(report):
             bound = "" if kept else "at least "
             lines.append(f"Launched {bound}{len(launched - reused)} of {len(required)} required"
                          f" reviewers; reused {len(reused)}.")
+    security_line = _security_line(report)
+    if security_line:
+        lines.append(security_line)
     if marker == "STANDARD_PASS":
-        lines.extend(["", STANDARD_WARNING])
+        lines.extend(["", _security_warning((report.get("security") or {}).get("status"))])
     elif plan is not None and plan["profile"] == "standard":
         lines.extend(["", STANDARD_SCOPE])
     if plan is not None:
@@ -243,9 +276,13 @@ def render(report):
     lines.extend(coverage or ["No reviewer results recorded."])
     if other:
         lines.extend(["", "Other findings"] + other)
-    unavailable_reviewer = any(result["state"] == "unavailable" for result in reviewers)
+    # Under auto a security denial is the fallback's to cover, so it never asks to wait.
+    ignored = {"security"} if plan is not None and plan["profile"] == "auto" else set()
+    unavailable_reviewer = any(result["state"] == "unavailable" and result["reviewer"] not in ignored
+                               for result in reviewers)
     unavailable_capability = plan is not None and any(
-        observation["state"] == "unavailable" for observation in plan["capabilities"].values()
+        observation["state"] == "unavailable" for key, observation in plan["capabilities"].items()
+        if key not in ignored
     )
     if report["decision"] == "UNAVAILABLE" or unavailable_reviewer or unavailable_capability:
         lines.extend(["", WAIT_FOR_CAPABILITY])

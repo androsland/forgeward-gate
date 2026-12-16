@@ -128,6 +128,9 @@ class Client(unittest.TestCase):
             self.assertIn("Step 2b dispatch and Step 2c accounting", prompt)
             self.assertIn("schema (integer 1)", prompt)
             self.assertIn("whole final text verbatim", prompt)
+            # The auto fallback credits a refusal only on the reviewer's own denied field.
+            self.assertIn("may add denied, an array naming coverage IDs", prompt)
+            self.assertIn("Use unavailable only for a final reply\nwhose own statement names the denied", prompt)
 
 
 if __name__ == "__main__":

@@ -7,16 +7,26 @@ either client and use your existing chat.
 > Run Forgeward on this branch.
 
 The assistant runs the gate and its bundled helpers in that session. You can also
-invoke `/forgeward:gate` in Claude Code or `$gate` in Codex. Both gate profiles
-allow pushes to **any branch**, including the default branch. Each required
+invoke `/forgeward:gate` in Claude Code or `$gate` in Codex. Every gate profile
+allows pushes to **any branch**, including the default branch. Each required
 reviewer must pass.
 
 | Claude Code command (use `$gate` with the same flags in Codex) | Required reviews | Marker result |
 |---|---|---|
-| `/forgeward:gate` or `/forgeward:gate --standard` | Compliance and every applicable reviewer except vulnerability discovery | `STANDARD_PASS` |
+| `/forgeward:gate` or `/forgeward:gate --auto` (the default) | All standard checks plus the vulnerability reviewer, which falls back to standard where the environment refuses it | `PASS`, or `STANDARD_PASS` when it could not run |
+| `/forgeward:gate --standard` | Compliance and every applicable reviewer except vulnerability discovery | `STANDARD_PASS` |
 | `/forgeward:gate --full` | All standard checks plus the existing vulnerability reviewer | `PASS` |
 
-**Standard leaves the vulnerability review outstanding.** Forgeward reminds you
+**Auto runs the vulnerability review and still lets work move.** Where the security
+reviewer passes, one run earns `PASS`. Where it refuses in the structured form (its
+own statement names the denied capability), the run earns `STANDARD_PASS`, the report
+and the reminders say it was refused on this run, and the next run on the branch does
+not launch it again while the runtime and model match. A refusal that is not in the
+structured form is an incomplete run, never a fallback: use `--standard` there. A
+Critical or High finding fails the run in any case, and `--full` never falls back and
+always retries. An explicit `--standard` is exactly the 0.43.0 behaviour.
+
+**Standard, and an auto fallback, leave the vulnerability review outstanding.** Forgeward reminds you
 at the gate, on recognized ship, push and PR commands in the editor, and on every
 branch update authorized by a standard marker in the installed Git hook.
 Ask for a full Forgeward review as soon as possible. A full pass clears the warning
@@ -191,8 +201,8 @@ Forgeward has thirteen read-only reviewers. The profile selects the required rev
 | `ai-output-reviewer` | an LLM / paid-AI call | gstack covers prompt-injection for *its* browser, not *your* LLM output reliability/cost |
 | `seo-reviewer` | public, indexable pages | no SEO/crawlability/metadata coverage anywhere in gstack |
 | `supply-chain-reviewer` | a dependency manifest | typosquatted/hallucinated packages and copyleft-license conflicts, which gstack's `/cso` does not cover — **plus** CVEs/install-scripts/lockfiles, which it now owns unconditionally rather than deferring |
-| `compliance-reviewer` | every gated diff, both profiles | checks documented requirements and previously identified fixes against the change and its tests |
-| `security-reviewer` | full profile only | gives a separate verdict on the scope of the vulnerability review and its findings |
+| `compliance-reviewer` | every gated diff, every profile | checks documented requirements and previously identified fixes against the change and its tests |
+| `security-reviewer` | auto (unless known unavailable) and full profiles | gives a separate verdict on the scope of the vulnerability review and its findings |
 | `targeted-reviewer` | money, gate, auth or secret code | ported from gstack's `targeted` specialist, and not a quality reviewer — see below |
 | `maintainability-reviewer` | any code (always-on) | ported from gstack's Review Army — see below |
 | `testing-reviewer` | any code or test (always-on) | ported from gstack's Review Army — see below |
@@ -205,7 +215,7 @@ general security axis to gstack's `/cso`, reasoning that `/cso` already covers O
 CVEs. In practice `/cso` is **opt-in and manual** — on a real PR it simply wasn't run: the gate
 fired only privacy + accessibility, returned PASS, and a **critical SQL-injection-class change
 shipped on a green marker** (a commercial SAST scanner independently flagged 1 critical + 13 high
-on the same diff). The full profile includes `security-reviewer`,
+on the same diff). The auto and full profiles include `security-reviewer`,
 diff-scoped, running a bundled framework-aware SAST rulepack plus injection/authz reasoning. It
 does **not** replace a whole-repo audit, and one reviewer won't match a commercial
 SAST engine's recall; for an unskippable floor, `/forgeward:ci-gate` wires real scanners into CI,
@@ -916,8 +926,8 @@ the floor; it is not a sandbox.
 
 ## Security scope
 
-**What forgeward covers.** Both profiles check documented requirements and known
-remediation work. Only the full profile includes `security-reviewer`, which runs a
+**What forgeward covers.** Every profile checks documented requirements and known
+remediation work. Only the auto and full profiles include `security-reviewer`, which runs a
 bundled framework-aware SAST rulepack (e.g. unprepared `$wpdb` queries that generic Semgrep packs
 miss) plus injection/authz reasoning, diff-scoped. `/forgeward:ci-gate` wires **real scanners**
 (Semgrep, PHPCS/WPCS, Trivy, Gitleaks) into CI and can make them a **required, merge-blocking**

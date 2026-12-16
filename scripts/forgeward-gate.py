@@ -30,7 +30,7 @@ UNTRUSTED = "previous report untrusted — "
 INVALID_ENTRY = UNTRUSTED + "branch ledger entry invalid"
 UNFINISHED = "the last gate run on this branch did not finish"
 FIRST = "no earlier gate run on this branch"
-HISTORICAL = "schema plan plan_id evidence workspace evidence_decision decision reviewers reasons marker authorized"
+HISTORICAL = policy.HISTORICAL
 
 
 def sha(data):
@@ -372,7 +372,8 @@ def live_checks(mode, scope, runtime, entry, data, now):
         own = policy.validate_plan(old, versions)
         plan_id = policy.digest(own)
         require(plan_id == saved.get("plan_id"), "plan digest mismatch")
-        policy.fields(saved, HISTORICAL + " reusable", "historical report")
+        policy.fields(saved, HISTORICAL + " reusable" + (" security" if own["profile"] == "auto" else ""),
+                      "historical report")
         policy.check_reusable(own, plan_id, saved["reusable"], saved["reviewers"])
         if saved["evidence"] is not None:
             recompute(saved, plan_id, versions=versions)
@@ -464,8 +465,13 @@ def carry_limits(request, scope, previous, report=None):
     ids = {"launch", "read"}
     for checks in required.values():
         ids.update(checks)
+    # A security denial is carried only to an auto run, only from the same model, and only
+    # when the earlier reviewer named it itself. --full never honours one: it is the retry.
+    honoured = scope["profile"] == "auto" and old["request"].get("model") == request["model"]
 
     def remember(key, observation):
+        if key == "security" and not honoured:
+            return
         if request["capabilities"].get(key, {}).get("state", "unknown") == "unknown":
             request["capabilities"][key] = observation
 
@@ -474,6 +480,8 @@ def carry_limits(request, scope, previous, report=None):
             remember(key, obs)
     for row in report["reviewers"]:
         if row["state"] == "unavailable":
+            if row["reviewer"] == "security" and not policy.refusal_row(row):
+                continue
             missing = set(old["required"][row["reviewer"]]) - set(row["completed"])
             for key in missing.intersection(required.get(row["reviewer"], [])):
                 remember(
@@ -502,7 +510,8 @@ def stopped_before_review(report):
 def launch_lines(plan):
     names = sorted(plan["required"])
     reused = policy.reused_names(plan)
-    return ["LAUNCH=" + ",".join(n for n in names if n not in reused),
+    skipped = policy.skipped_names(plan)
+    return ["LAUNCH=" + ",".join(n for n in names if n not in reused and n not in skipped),
             "REUSE=" + ",".join(n for n in names if n in reused)]
 
 
@@ -773,10 +782,16 @@ def finish(args, raw=None, transport_error=None):
         if report["decision"] == "PASS":
             # Atomically replace each report file before invoking the existing writer.
             persist(directory, report)
-            status = helper("write-marker", plan["base_ref"], ",".join(sorted(plan["required"])),
-                            plan["base"], plan["head"], plan["run_id"], plan["profile"])
+            tier, credited = policy.marker_tier(plan, report.get("security"))
+            fired = sorted(plan["required"])
+            if credited in ("refused", "known-unavailable"):
+                # The fallback marker is a standard one: it never claims the review it lacks.
+                fired = [name for name in fired if name != "security"]
+            status = helper("write-marker", plan["base_ref"], ",".join(fired),
+                            plan["base"], plan["head"], plan["run_id"], tier,
+                            *([credited] if tier == "standard" and credited else []))
             require(status == 0, "marker writer refused this run")
-            report.update(authorized=True, marker="PASS" if plan["profile"] == "full" else "STANDARD_PASS")
+            report.update(authorized=True, marker="PASS" if tier == "full" else "STANDARD_PASS")
             text, checksum = persist(directory, report)
             emit(text)
             emit("REPORT_SHA256=" + checksum)
@@ -842,7 +857,7 @@ def recompute(saved, plan_id, bundle=False, versions=None):
                 "independent evidence cannot carry reused results")
         return result
     reuse = plan.get("reuse") is not None
-    policy.fields(saved, HISTORICAL + (" reusable" if reuse else ""), "historical report")
+    policy.fields(saved, policy.report_fields(plan), "historical report")
     require(isinstance(saved["reasons"], list) and all(isinstance(s, str) for s in saved["reasons"]),
             "invalid report reasons")
     require(result["decision"] == saved["evidence_decision"] and
@@ -851,8 +866,14 @@ def recompute(saved, plan_id, bundle=False, versions=None):
     if reuse:
         policy.check_reusable(plan, plan_id, saved["reusable"], saved["reviewers"])
         require(result["reusable"] == saved["reusable"], "report disagrees with recomputed evidence")
-    expected_marker = "PASS" if plan["profile"] == "full" else "STANDARD_PASS"
+    if plan["profile"] == "auto":
+        require(result["security"] == saved["security"], "report disagrees with recomputed evidence")
     granted = saved.get("decision") == "PASS"
+    expected_marker = None
+    # An auto report has a credited tier only when it was granted.
+    if granted or plan["profile"] != "auto":
+        expected_marker = ("PASS" if policy.marker_tier(plan, result.get("security"))[0] == "full"
+                           else "STANDARD_PASS")
     # Local failures may add guard, parse or writer diagnostics.
     consistent = (saved["reasons"] == result["reasons"] if granted else
                   set(result["reasons"]) <= set(saved["reasons"]))
@@ -880,10 +901,19 @@ def observe(plan):
             "gate run superseded")
     raw_marker = marker.read_bytes()
     manifest = policy.parse(raw_marker)
+    fired = sorted(plan["required"])
+    tier = plan["profile"]
+    if tier == "auto":
+        # The marker's own advisory field says which tier the run earned; the hooks cross-check it.
+        status = manifest.get("security") if isinstance(manifest, dict) else None
+        require(status in policy.SECURITY_STATUSES, "marker differs from authorized report")
+        tier = "full" if status == "passed" else "standard"
+        if status != "passed":
+            fired = [name for name in fired if name != "security"]
     expected = dict(schema=6, passed=True, branch=branch, reviewed_head=head,
                     run_id=plan["run_id"], base=plan["base_ref"],
-                    fired=",".join(sorted(plan["required"])),
-                    result="PASS" if plan["profile"] == "full" else "STANDARD_PASS")
+                    fired=",".join(fired),
+                    result="PASS" if tier == "full" else "STANDARD_PASS")
     require(isinstance(manifest, dict) and all(
         type(manifest.get(k)) is type(v) and manifest[k] == v for k, v in expected.items()),
         "marker differs from authorized report")
