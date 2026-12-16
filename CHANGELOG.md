@@ -16,8 +16,9 @@
 - A known security denial is recorded in the plan (`conditional.security`) and
   security is not launched. It comes from a session or operator restriction, or from
   an earlier refusal carried by `--previous last`, which is honoured only when
-  the runtime and the model match the run that recorded it. `--full` never honours
-  one and always launches.
+  the runtime and the model match the run that recorded it, and only from a refusal
+  the run that recorded it could have credited. `--full` never honours one and always
+  launches.
 - The reviewer's FORGEWARD statement may carry an optional `denied` array.
   It changes nothing for any reviewer except an auto plan's security.
 - The marker stays schema 6 and gains the advisory field `security`
@@ -29,16 +30,25 @@
 - `live-test/conformance.py` accepts `--profile auto`. A sample that fell back is measured over
   the reviewers the run credited, and `matrix` accepts it: a refusal keeps its receipt, and only a
   review known unavailable at preflight may lack one.
-- The local host's reviewer prompt offers the optional `denied` field and labels a
-  reply `unavailable` only when the reviewer's own statement names the denied
-  capability, so the fallback works through the host as through the skill.
+- The local host's reviewer prompt offers the optional `denied` field and, when the
+  profile is auto, labels the security reviewer `unavailable` only when its own
+  statement names `security` in `denied`, so the fallback works through the host as
+  through the skill. Labels under an explicit `--standard` or `--full` are unchanged.
+- The preflight report says `Vulnerability review — reused` when an incremental rerun
+  reuses the security review.
 
 ### Changed
 
 - The default profile is `auto` where it was `standard`. An explicit `--standard`
   or `--full` keeps its 0.43.0 plans and reports byte for byte
-  (`test/gate-auto-test.py` compares them with the engine at commit `11209ed`).
-- `--full` no longer honours a security denial carried from an earlier report.
+  (`test/gate-auto-test.py` compares them with the engine at commit `11209ed`), with
+  one exception, below.
+- `--full` no longer honours a security denial carried from an earlier report, so its
+  plan after a refusal differs from 0.43.0's: it launches security instead of planning
+  it unavailable.
+- Observing an auto run's marker (`forgeward_assurance.py` and the live conformance
+  check) takes the tier from the recomputed report's security outcome and requires the
+  marker's `security` field to name the same status.
 
 ## 0.43.0 — Unreleased
 

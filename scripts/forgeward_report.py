@@ -158,9 +158,10 @@ def preflight(plan, plan_id):
     conditional = plan.get("conditional")
     if conditional:
         known = conditional["security"]
+        reused = (plan.get("reuse") or {}).get("decisions", {}).get("security", {}).get("action") == "reuse"
         lines.extend(["", "Vulnerability review — " + (
             f"not launched, known unavailable ({_display(known['reason'])})" if known["preflight"] == "skip"
-            else "launch")])
+            else "reused" if reused else "launch")])
     if plan.get("reuse"):
         lines.extend([""] + _reuse(plan))
     if plan["profile"] == "standard":

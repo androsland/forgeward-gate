@@ -112,7 +112,7 @@ def inspect(root, scope, runtime, profile="standard"):
     result = gate.recompute(saved, policy.digest(plan))
     current = work / ".git/forgeward-gate-runs" / scope["head"]
     if saved["authorized"]:
-        marker = gate.observe(plan)
+        marker = gate.observe(plan, result.get("security"))
     else:
         replacement = gate.run_authority(current)
         check(not (work / ".git/forgeward-gate-markers/sample.json").exists() and
@@ -248,6 +248,14 @@ def matrix(paths, match=None, host=False):
                 require(status in policy.SECURITY_STATUSES and
                         isinstance(security.get("reason"), str) and
                         obs.get("marker") == ("PASS" if status == "passed" else "STANDARD_PASS"),
+                        "inconsistent PASS sample")
+                # Exactly one security row, in the state and with the receipt its status implies.
+                own = [row for row in obs.get("reviewers") or () if isinstance(row, dict) and
+                       row.get("name") == "security"]
+                shape = dict(passed=("returned", True), refused=("unavailable", True))
+                shape["known-unavailable"] = ("not-started", False)
+                require(len(own) == 1 and (own[0].get("state"), own[0].get("receipt")) == shape[status] and
+                        isinstance(obs.get("coverage"), dict) and "security" in obs["coverage"],
                         "inconsistent PASS sample")
             if obs["decision"] == "PASS":
                 rows_ok = obs.get("reviewers")

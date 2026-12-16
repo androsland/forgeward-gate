@@ -400,6 +400,24 @@ def refusal_row(row):
             not any(f["severity"] in BLOCKING for f in row["findings"]))
 
 
+# The two notes the engine itself adds to a refused security row.
+REFUSAL_NOTES = ("mandatory capability unavailable", "missing coverage security")
+
+
+def creditable_refusal(row):
+    """A refusal row the fallback may credit, judged from the row alone.
+
+    The refusal shape, launched by its own run, with exactly one nonempty reason of
+    the client's beside the engine's two notes. Any other diagnostic on the row, such
+    as a failed screen or a duplicate agent id, disqualifies it. The credit and the
+    carry to a later run both use it, so a denial the run could not credit never
+    reaches a later plan.
+    """
+    stated = [m for m in row["reasons"] if m not in REFUSAL_NOTES]
+    return (refusal_row(row) and row["agent_id"] is not None and "reused" not in row and
+            len(stated) == 1 and bool(stated[0].strip()))
+
+
 def make_plan(scope, request, rubrics, reuse_inputs=None):
     check_scope(scope)
     fields(request, "runtime model selection code tests skip targeted capabilities", "request")
@@ -669,10 +687,8 @@ def security_outcome(plan, rows, sources, counts, outputs):
                 reason == conditional["reason"] and row["reasons"] == ["not-started — " + reason]):
             return dict(status="known-unavailable", reason=reason)
         return none
-    allowed = {"mandatory capability unavailable", "missing coverage security", reason}
-    if (refusal_row(row) and reason.strip() and row["agent_id"] is not None and
-            counts[row["agent_id"]] == 1 and outputs.get("security") is not None and
-            set(row["reasons"]) <= allowed and "reused" not in row):
+    if (creditable_refusal(row) and set(row["reasons"]) <= set(REFUSAL_NOTES) | {reason} and
+            counts[row["agent_id"]] == 1 and outputs.get("security") is not None):
         return dict(status="refused", reason=reason)
     return none
 
@@ -788,6 +804,8 @@ def evaluate(plan, evidence, workspace="unchecked"):
                 receipt_reasons.append(str(exc))
             reasons.extend(name + " — " + msg for msg in receipt_reasons)
 
+    # Everything above is the envelope's own diagnostics. The auto fallback below never filters them.
+    envelope = len(reasons)
     rows = []
     agents = set()
     blockers = []
@@ -856,7 +874,7 @@ def evaluate(plan, evidence, workspace="unchecked"):
         if covered:
             # The fallback covers a denial it credits, so none of its messages is a reason.
             unavailable = [m for m in unavailable if not m.startswith(mine)]
-            reasons = [m for m in reasons if not m.startswith(mine)]
+            reasons = reasons[:envelope] + [m for m in reasons[envelope:] if not m.startswith(mine)]
         else:
             # A security result that earns no credit is never UNAVAILABLE under auto.
             reasons = [m for m in unavailable if m.startswith(mine)] + reasons

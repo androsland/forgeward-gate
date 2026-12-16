@@ -96,10 +96,11 @@ with null for each unreported field. Reviews is an array with exactly one row
 per required name. Each row contains reviewer, agent_id, state, reason and
 output. States are returned, unavailable, errored, stopped, unconfirmed and
 not-started. Use null agent_id and no receipt for not-started. Only returned
-and unavailable may have final output. Use unavailable only for a final reply
-whose own statement names the denied capability in denied, never on your own
-reading of a refusal. Preserve the whole final text verbatim
-as a JSON string including line breaks, with an empty string for absent output.
+and unavailable may have final output. When the request's profile is auto,
+label the security reviewer unavailable only for a final reply whose own
+statement names security in denied, never on your own reading of a refusal.
+Preserve the whole final text verbatim as a JSON string including line
+breaks, with an empty string for absent output.
 Leave reasons empty on normal completion and give nonempty reasons for
 exceptions. Supply no workspace result or authorization.
 """

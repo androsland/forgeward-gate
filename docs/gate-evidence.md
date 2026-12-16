@@ -340,7 +340,9 @@ its plan alone carries one more key, `conditional`, which is part of `PLAN_ID`:
 (a session or operator restriction, or a denial carried by `--previous`), and `reason`
 is then that capability's reason. A carried security denial is honoured only when the
 runtime and the requested model both match the run that recorded it, and only when
-that run's security reviewer named the denial itself. `--full` never honours one. A
+that run's security reviewer named the denial itself in a reply that run could have
+credited: launched by it, not reused, and with exactly one nonempty client reason and
+no other diagnostic. `--full` never honours one. A
 skipped `security` is not on the `LAUNCH=` line, the client marks it `not-started`
 with the recorded reason, and `ACHIEVABLE` ignores its denial. A standard or full plan
 has no `conditional` key and can never fall back; editing the key breaks the digest.

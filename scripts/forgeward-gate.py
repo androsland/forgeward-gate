@@ -480,7 +480,7 @@ def carry_limits(request, scope, previous, report=None):
             remember(key, obs)
     for row in report["reviewers"]:
         if row["state"] == "unavailable":
-            if row["reviewer"] == "security" and not policy.refusal_row(row):
+            if row["reviewer"] == "security" and not policy.creditable_refusal(row):
                 continue
             missing = set(old["required"][row["reviewer"]]) - set(row["completed"])
             for key in missing.intersection(required.get(row["reviewer"], [])):
@@ -885,8 +885,12 @@ def recompute(saved, plan_id, bundle=False, versions=None):
     return result
 
 
-def observe(plan):
-    """Observe this exact checkout and run. No equivalent-tip reuse or writes."""
+def observe(plan, security=None):
+    """Observe this exact checkout and run. No equivalent-tip reuse or writes.
+
+    An auto plan needs the recomputed report's security outcome: it alone decides the
+    tier, and the marker's advisory field must name the same status.
+    """
     require(Path(git("rev-parse", "--show-toplevel")).resolve().as_posix() ==
             plan["repository"], "different repository")
     head = plan["head"]
@@ -903,17 +907,16 @@ def observe(plan):
     manifest = policy.parse(raw_marker)
     fired = sorted(plan["required"])
     tier = plan["profile"]
+    extra = {}
     if tier == "auto":
-        # The marker's own advisory field says which tier the run earned; the hooks cross-check it.
-        status = manifest.get("security") if isinstance(manifest, dict) else None
-        require(status in policy.SECURITY_STATUSES, "marker differs from authorized report")
-        tier = "full" if status == "passed" else "standard"
+        tier, status = policy.marker_tier(plan, security)
+        extra["security"] = status
         if status != "passed":
             fired = [name for name in fired if name != "security"]
     expected = dict(schema=6, passed=True, branch=branch, reviewed_head=head,
                     run_id=plan["run_id"], base=plan["base_ref"],
                     fired=",".join(fired),
-                    result="PASS" if tier == "full" else "STANDARD_PASS")
+                    result="PASS" if tier == "full" else "STANDARD_PASS", **extra)
     require(isinstance(manifest, dict) and all(
         type(manifest.get(k)) is type(v) and manifest[k] == v for k, v in expected.items()),
         "marker differs from authorized report")

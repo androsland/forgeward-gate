@@ -15,7 +15,8 @@ would not block work. Auto keeps that and runs the review everywhere else.
 
 - **Three profiles.** `auto` (default) requires the full set; `--standard` and
   `--full` keep their 0.43.0 plans and reports byte for byte
-  (`test/gate-auto-test.py` compares them with the engine at `11209ed`).
+  (`test/gate-auto-test.py` compares them with the engine at `11209ed`), except a
+  `--full` plan after a carried security denial, which no longer honours it.
 - **The fallback needs the reviewer's own statement.** Only an auto plan carries
   `conditional.security`, part of `PLAN_ID`. A `STANDARD_PASS` fallback is credited
   only for a reply in the existing no-verdict shape whose optional `denied` array
@@ -27,10 +28,20 @@ would not block work. Auto keeps that and runs the review everywhere else.
   (or ERROR, FAIL). Any other unavailable reviewer still gives UNAVAILABLE. This follows
   the plan's decision table and test 4, over the looser "decided exactly as under
   `--full`" wording of its decision 3.
-- **Carried denials.** `--previous` hints carry a security denial only from a row that
-  passes the same refusal shape, or from a recorded observation, only to an auto run, and
-  only when runtime and requested model match the run that recorded it. `--full` never
-  honours one: it is the retry.
+- **Carried denials.** `--previous` hints carry a security denial only from a row the
+  recording run could have credited (`creditable_refusal`: the refusal shape, a launch
+  of that run, not reused, and exactly one nonempty client reason beside the engine's two
+  notes), or from a recorded observation; only to an auto run; and only when runtime and
+  requested model match the run that recorded it. `--full` never honours one: it is the
+  retry. Under auto a carried denial earns a `STANDARD_PASS` without a launch, so it is
+  a credit rather than a negative hint, and is checked like one (Codex structured review,
+  2026-12-16).
+- **The fallback filters only what the security rows produced.** Diagnostics the
+  evidence envelope itself carries, such as a nonempty run reason, are never dropped
+  with the credited row's messages, whatever their prefix.
+- **Observation takes the tier from the report.** `observe(plan, security)` needs the
+  recomputed report's security outcome for an auto plan and requires the marker's
+  advisory field to match it; the marker never decides its own tier.
 - **Marker.** Schema stays 6. The advisory `security` field is `passed` with `PASS`;
   with `STANDARD_PASS` it is `not-requested`, `known-unavailable` or `refused`. A
   fallback marker's `fired` leaves out `security`. The hooks only cross-check it, in

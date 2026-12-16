@@ -130,7 +130,9 @@ class Client(unittest.TestCase):
             self.assertIn("whole final text verbatim", prompt)
             # The auto fallback credits a refusal only on the reviewer's own denied field.
             self.assertIn("may add denied, an array naming coverage IDs", prompt)
-            self.assertIn("Use unavailable only for a final reply\nwhose own statement names the denied", prompt)
+            # Scoped to auto's security reviewer, so an explicit --standard or --full labels as before.
+            self.assertIn("When the request's profile is auto,\nlabel the security reviewer unavailable only for a final reply whose own\n"
+                          "statement names security in denied", prompt)
 
 
 if __name__ == "__main__":

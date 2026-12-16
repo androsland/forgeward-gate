@@ -223,6 +223,30 @@ class AutoPolicy(unittest.TestCase):
         self.assertTrue(any(m.startswith("compliance") for m in report["reasons"]))
         self.assertFalse(any(m.startswith("security") for m in report["reasons"]))
 
+    def test_10b_the_fallback_never_filters_the_envelope_reason(self):
+        # Pre-fix control: a run reason beginning "security — " was filtered with the credited
+        # row's own messages, so a covered refusal passed beside an outstanding run diagnostic.
+        plan = auto_plan()
+        result = refused(plan)
+        result["reason"] = "security — the client's own note"
+        report = self.assert_result(plan, result, "INCOMPLETE", "refused")
+        self.assertIn("security — the client's own note", report["reasons"])
+        self.assertFalse([m for m in report["reasons"] if m.startswith("security — mandatory")],
+                         report["reasons"])
+
+    def test_10c_only_a_creditable_row_is_a_creditable_refusal(self):
+        plan = auto_plan()
+        report = evaluate(plan, refused(plan))
+        row = next(r for r in report["reviewers"] if r["reviewer"] == "security")
+        self.assertTrue(policy.creditable_refusal(row))
+        for label, change in (("no client reason", dict(reasons=list(policy.REFUSAL_NOTES))),
+                              ("a second diagnostic", dict(reasons=row["reasons"] + ["duplicate agent id"])),
+                              ("no launch", dict(agent_id=None)),
+                              ("a reused row", dict(reused={})),
+                              ("a blank client reason", dict(reasons=list(policy.REFUSAL_NOTES) + [" "]))):
+            with self.subTest(case=label):
+                self.assertFalse(policy.creditable_refusal(dict(row, **change)))
+
     def test_11_standard_and_full_plans_cannot_fall_back_and_the_key_is_bound(self):
         standard = auto_plan("standard")
         self.assertNotIn("conditional", standard)
@@ -387,6 +411,16 @@ class AutoRepo(inc.Repo):
         self.assertEqual(second.plan["conditional"]["security"]["preflight"], "launch")
         self.assertIn("security", second.launch)
 
+    def test_06d_a_refusal_the_run_could_not_credit_is_never_carried(self):
+        # Pre-fix control: the carry checked the refusal shape only, so a denial the run
+        # refused to credit (no client reason) still skipped security on the next run.
+        run = self.start(profile="auto")
+        report, _, _ = self.finish_text(run, "INCOMPLETE", refused(run.plan, reason=""))
+        self.assertIsNone(report["security"]["status"])
+        second = self.start(profile="auto")
+        self.assertEqual(second.plan["conditional"]["security"]["preflight"], "launch")
+        self.assertIn("security", second.launch)
+
     def test_06c_a_refusal_with_a_blocker_is_never_carried(self):
         run = self.start(profile="auto")
         self.finish_text(run, "FAIL", refused(run.plan, findings=[fixtures.finding("High")]))
@@ -485,6 +519,21 @@ class AutoRepo(inc.Repo):
         self.call([inc.WRITER, "main", full, self.base, head, run_id, "full"])
         self.assertEqual(self.marker_json()["security"], "passed")
 
+    def test_12c_observe_takes_the_tier_from_the_report_never_the_marker(self):
+        self.addCleanup(os.chdir, str(Path.cwd()))
+        os.chdir(str(self.repo))
+        run, report, _ = self.refused_run()
+        plan = report["plan"]
+        self.assertEqual(gate.observe(plan, report["security"]), "STANDARD_PASS")
+        # Pre-fix control: the tier came from the marker's own field, so a marker naming
+        # another fallback case than the report was accepted.
+        for label, security in (("a swapped fallback case", dict(status="known-unavailable", reason=REASON)),
+                                ("a passed review the report never earned", dict(status="passed", reason="x")),
+                                ("no outcome at all", None)):
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError):
+                    gate.observe(plan, security)
+
     def test_13_verify_recomputes_an_auto_report(self):
         for label, refusal in (("passed", False), ("refused", True)):
             with self.subTest(report=label):
@@ -519,7 +568,12 @@ class AutoRepo(inc.Repo):
         self.rewind_to_start()
         run = self.start(profile="auto")
         self.finish_text(run, "INCOMPLETE", fixtures.without_review("testing")(run.plan))
-        self.assertEqual(self.start(profile="auto").launch, ["testing"])
+        follow = self.start(profile="auto")
+        self.assertEqual(follow.launch, ["testing"])
+        # Security is reused, not launched, and the preflight says so.
+        self.assertEqual(follow.decisions["security"]["action"], "reuse")
+        self.assertIn("Vulnerability review — reused", follow.text)
+        self.assertNotIn("Vulnerability review — launch", follow.text)
 
     def rewind_to_start(self):
         for path in (self.ledger, self.marker):
@@ -678,6 +732,16 @@ class AutoConformance(unittest.TestCase):
         wrong_tier = json.loads(json.dumps(refusal))
         wrong_tier["marker"] = "PASS"
         cases.append(("a refusal claiming the full tier", wrong_tier))
+        returned_row = json.loads(json.dumps(refusal))
+        next(r for r in returned_row["reviewers"] if r["name"] == "security")["state"] = "returned"
+        cases.append(("a refusal whose row returned", returned_row))
+        launched = json.loads(json.dumps(known))
+        next(r for r in launched["reviewers"] if r["name"] == "security")["receipt"] = True
+        cases.append(("a known-unavailable review with a receipt", launched))
+        missing = json.loads(json.dumps(refusal))
+        missing["reviewers"] = [r for r in missing["reviewers"] if r["name"] != "security"]
+        del missing["coverage"]["security"]
+        cases.append(("no security row or coverage", missing))
         for index, (label, observation) in enumerate(cases):
             with self.subTest(case=label):
                 with self.assertRaisesRegex(ValueError, "inconsistent PASS"):

@@ -2307,12 +2307,6 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   field for the posture that both clients send and the plan binds, which is a contract
   change for the skill and the host. (Codex outside voice on feat/incremental-rerun,
   2026-12-16) **Priority:** P2
-- **`observe` does not compare the marker's `security` value with the report's.** It
-  derives the tier and `fired` from the marker's field, so `passed` against a fallback
-  report fails, but `refused` and `known-unavailable` can be swapped without notice.
-  Both are standard-tier, so the only effect is the reminder's wording. Pass the report's
-  `security.status` into `observe` and require equality. (auto profile review,
-  2026-12-16) **Priority:** P3
 - **Low findings from the passing full gate on `feat/incremental-rerun` at `5b9794e`,
   not fixed there.** Filed here because a commit on that branch would have re-gated it.
   (maintainability and api-contract reviewers, 2026-12-16) **Priority:** P3
@@ -2332,11 +2326,23 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   cannot run unattended. Run it once the installed plugin is 0.44.0, because a session
   on an older install reviews with older agent files than the staged rubrics the plan
   pins. (auto profile build, 2026-12-16) **Priority:** P2
-- **`security` empty string reads as an absent marker field.** The hooks' `marker_get`
-  returns empty for both, so a hand-edited `"security": ""` is allowed like a pre-0.44
-  marker. It cannot raise the tier: the field is advisory and `result` decides. Telling
-  them apart needs a second reader arm, which CLAUDE.md forbids. (auto profile build,
-  2026-12-16) **Priority:** P4
+- **A `security` marker field that is empty or not a string reads as absent.** The
+  hooks' `marker_get` returns empty for an empty string, and for a number, array,
+  object or null too (jq's `strings`, Python's `isinstance` check), so a hand-edited
+  value of any of those is allowed like a pre-0.44 marker. It cannot raise the tier:
+  the field is advisory and `result` decides. Telling them apart needs a second reader
+  arm, which CLAUDE.md forbids. (auto profile build, widened by the Codex structured
+  review, 2026-12-16) **Priority:** P4
+- **Live conformance samples do not record their profile.** `run` writes no `profile`
+  key, and `matrix --match` filters history by runtime, version and context only, so a
+  standard and an auto sample with the same settings share one history, stops and gaps
+  included. Add the key, default an absent one to `standard`, and match on it. (Codex
+  edge-case review of the auto profile, 2026-12-16) **Priority:** P3
+- **Two suites need historical commits.** `gate-incremental-test.py` (H1, `3caf6b1`) and
+  `gate-auto-test.py` (`AutoByteIdentity`, `11209ed`) fail on a shallow clone, saying
+  the commit is absent. CI checks out with `fetch-depth: 0`, so it is unaffected; a
+  contributor's shallow clone is not. Revisit if a shallow checkout ever runs
+  `npm test`. (Codex edge-case review of the auto profile, 2026-12-16) **Priority:** P4
 
 ## Enforcement boundary
 

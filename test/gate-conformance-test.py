@@ -90,7 +90,7 @@ class GateConformanceTest(unittest.TestCase):
         report = self.write_report()
         plan = report["plan"]
         observation = self.inspect()
-        self.observe.assert_called_once_with(plan)
+        self.observe.assert_called_once_with(plan, None)
         self.assertEqual(observation["decision"], "PASS")
         self.assertEqual(observation["marker"], "STANDARD_PASS")
         self.assertEqual(observation["model"], "sonnet")
