@@ -83,6 +83,29 @@ def finding(severity):
     return dict(severity=severity, location="f:1", issue="example", fix="repair")
 
 
+CREDENTIAL_SHAPED = "credential-shaped text"
+FOREIGN_EMAIL = "email address outside the reserved domains"
+CONTROL = "control or direction character"
+# Ordinary reviewer sentences the screen rejects. DECISIONS.md ("the reviewer-output
+# screen stays strict") accepts these false positives: every narrowing rule considered
+# also let a real credential through.
+KNOWN_FALSE_POSITIVES = (
+    ("money and secret: not touched by the diff", CREDENTIAL_SHAPED),
+    ("CSRF token: missing on the form", CREDENTIAL_SHAPED),
+    ("password: never logged", CREDENTIAL_SHAPED),
+    ("OAuth bearer tokens are not read here", CREDENTIAL_SHAPED),
+    ("The fixture user parent@test.local signs in", FOREIGN_EMAIL),
+)
+# The same content, written the way the verdict-format instruction asks.
+SCREEN_SAFE = (
+    "Classes: money (named), secret (found)",
+    "secret class: not touched",
+    "The CSRF token is missing on the form.",
+    "Passwords are never logged.",
+    "A fixture address in the test.local domain signs in.",
+)
+
+
 class GateParityTest(unittest.TestCase):
     def assert_parity(self, decision, reason_patterns=(), evidence_for=all_pass,
                       workspace="clean", **plan_options):
@@ -689,6 +712,169 @@ class GateParityTest(unittest.TestCase):
                 for result in results:
                     row = next(row for row in result["reviewers"] if row["reviewer"] == "maintainability")
                     self.assertEqual(row["findings"], [finding("Critical")])
+
+    # Pre-fix control: at 86ce684 every one of these read the bare "invalid output".
+    def test_screen_rejection_names_the_check_and_line_never_the_text(self):
+        cases = KNOWN_FALSE_POSITIVES + (
+            ("A misleading\u202e direction override", CONTROL),
+            ("An embedded\x1b[31m escape", CONTROL),
+        )
+        for text, check in cases:
+            for preamble, newline in ((0, "\n"), (2, "\n"), (3, "\r\n")):
+                def contaminated(plan):
+                    evidence = all_pass(plan)
+                    item = review(evidence, "testing")
+                    lines = ["Synthetic preamble."] * preamble + [text]
+                    item["output"] = newline.join(lines) + newline + item["output"]
+                    return evidence
+
+                reason = "testing — invalid output: {} on line {}".format(check, preamble + 1)
+                with self.subTest(text=text, preamble=preamble, newline=newline):
+                    for result in self.assert_parity("INCOMPLETE", (), contaminated):
+                        self.assertIn(reason, result["reasons"])
+                        self.assertNotIn("invalid output", [r.split(" — ", 1)[1]
+                                                            for r in result["reasons"] if " — " in r])
+                        self.assertTrue(policy.safe_text(reason))
+                        retained = json.dumps(result, ensure_ascii=False)
+                        self.assertNotIn(text, retained)
+                        match = (policy.CREDENTIAL.search(text) or policy.EMAIL.search(text) or
+                                 policy.UNSAFE_CHAR.search(text))
+                        self.assertNotIn(match[0], retained)
+
+    # Pre-fix control: the oversize path also read the bare "invalid output".
+    def test_oversize_output_names_the_size_check(self):
+        def oversize(plan):
+            evidence = all_pass(plan)
+            item = review(evidence, "testing")
+            item["output"] = "é" * (policy.MAX_TEXT_BYTES // 2) + item["output"]
+            return evidence
+
+        for result in self.assert_parity("INCOMPLETE", (), oversize):
+            self.assertIn("testing — invalid output: over 128 KiB", result["reasons"])
+
+    # Pre-fix control: statement fields read "invalid issue" with no check or line.
+    def test_statement_field_rejection_names_the_check_and_its_line_in_the_field(self):
+        hidden = "password=synthetic-fixture-private"
+        for field, label, updates in (
+            ("issue", "issue", lambda bad: dict(findings=[dict(finding("Medium"), issue=bad)])),
+            ("limitation", "limitation", lambda bad: dict(limitations=[bad])),
+        ):
+            def escaped(plan):
+                evidence = all_pass(plan)
+                # The JSON escape keeps the raw reply clean, so only the decoded field trips.
+                bad = "First line of the field.\n" + hidden
+                review(evidence, "testing")["output"] = returned_output(
+                    plan, "testing", **updates(bad)).replace(hidden, r"\u0070" + hidden[1:])
+                return evidence
+
+            reason = "testing — invalid {}: {} on line 2 of the field".format(label, CREDENTIAL_SHAPED)
+            with self.subTest(field=field):
+                for result in self.assert_parity("INCOMPLETE", (), escaped):
+                    self.assertIn(reason, result["reasons"])
+                    self.assertNotIn("synthetic-fixture-private", json.dumps(result))
+
+    def test_screen_helper_reports_check_and_line_and_agrees_with_safe_text(self):
+        for text, expected in (
+            ("clean\ntext", None),
+            ("one\ntwo\npassword: never logged", (CREDENTIAL_SHAPED, 3)),
+            ("one\r\ntwo\rthree parent@test.local", (FOREIGN_EMAIL, 3)),
+            ("fine\nbad\x07", (CONTROL, 2)),
+            ("é" * (policy.MAX_TEXT_BYTES // 2 + 1), ("over 128 KiB", None)),
+            (None, ("not a string", None)),
+        ):
+            with self.subTest(text=repr(text)[:40]):
+                self.assertEqual(policy.screen(text), expected)
+                self.assertIs(policy.safe_text(text), expected is None)
+
+    # Pins, not pre-fix controls: these are green at 86ce684 by construction. They hold
+    # decision 1 in place: the screen stays exactly as strict, false positives included.
+    def test_known_false_positives_stay_rejected_and_rewritten_sentences_stay_safe(self):
+        for text, check in KNOWN_FALSE_POSITIVES:
+            with self.subTest(rejected=text):
+                self.assertFalse(policy.safe_text(text))
+        for text in SCREEN_SAFE:
+            def prose(plan):
+                evidence = all_pass(plan)
+                item = review(evidence, "testing")
+                item["output"] = text + "\n" + item["output"]
+                return evidence
+
+            with self.subTest(safe=text):
+                self.assertTrue(policy.safe_text(text))
+                self.assert_parity("PASS", evidence_for=prose)
+
+    def returned_row(self, state="returned"):
+        return dict(reviewer="testing", state=state, completed=[], limitations=[],
+                    findings=[], reasons=[], verdict=None)
+
+    # Pre-fix control: at 86ce684 each of these was "expected FORGEWARD before final verdict".
+    def test_blank_lines_around_the_final_pair_are_ignored_and_not_retained(self):
+        for name, layout in (
+            ("blank between", "{s}\n\n{v}"),
+            ("whitespace between and after", "{s}\n \t\n\n{v}\n\n  \n"),
+            ("blank after only", "{s}\n{v}\n\n"),
+            ("crlf", "Preamble.\r\n{s}\r\n\r\n{v}\r\n\r\n"),
+        ):
+            def spaced(plan):
+                evidence = all_pass(plan)
+                item = review(evidence, "testing")
+                statement, verdict = item["output"].splitlines()
+                item["output"] = layout.format(s=statement, v=verdict)
+                return evidence
+
+            with self.subTest(layout=name):
+                for result in self.assert_parity("PASS", evidence_for=spaced):
+                    plan = result["plan"]
+                    statement, verdict = returned_output(plan, "testing").splitlines()
+                    newline = "\r\n" if name == "crlf" else "\n"
+                    tail = statement + newline + verdict + (newline if layout.endswith("\n") else "")
+                    self.assertEqual(review(result["evidence"], "testing")["output"], tail)
+                    # The retained tail replays to the same report offline.
+                    self.assertEqual(policy.evaluate(plan, result["evidence"], workspace="clean"), result)
+
+    def test_content_between_or_after_the_final_pair_still_fails(self):
+        for name, layout, diagnostic in (
+            ("prose between", "{s}\n\nprose\n\n{v}", "expected FORGEWARD before final verdict"),
+            ("prose after", "{s}\n{v}\n\nprose", "expected FORGEWARD before final verdict"),
+            ("zero-width space after", "{s}\n{v}\n\u200b", "expected FORGEWARD before final verdict"),
+        ):
+            def crowded(plan):
+                evidence = all_pass(plan)
+                item = review(evidence, "testing")
+                statement, verdict = item["output"].splitlines()
+                item["output"] = layout.format(s=statement, v=verdict)
+                return evidence
+
+            with self.subTest(layout=name):
+                for result in self.assert_parity("INCOMPLETE", (), crowded):
+                    self.assertIn("testing — " + diagnostic, result["reasons"])
+
+    # Pre-fix control for the no-verdict branch: trailing blanks read
+    # "expected final FORGEWARD evidence" at 86ce684.
+    def test_no_verdict_branch_ignores_trailing_blank_lines_only(self):
+        plan = make_plan(*LAUNCHES[0])
+        checks = plan["required"]["testing"]
+        statement = returned_output(plan, "testing", verdict=None, completed=[])
+        for output, tail in (
+            (statement + "\n\n \t\n", statement + "\n"),
+            ("Preamble.\n" + statement + "\r\n\r\n", statement + "\r\n"),
+        ):
+            with self.subTest(output=output[-12:]):
+                row = self.returned_row("unavailable")
+                self.assertEqual(policy.returned(row, output, policy.digest(plan), checks), tail)
+        with self.assertRaisesRegex(ValueError, "expected final FORGEWARD evidence"):
+            policy.returned(self.returned_row("unavailable"), statement + "\n\nprose\n",
+                            policy.digest(plan), checks)
+
+        def unavailable(plan):
+            evidence = all_pass(plan)
+            item = review(evidence, "testing")
+            item.update(state="unavailable", reason="synthetic denial",
+                        output=returned_output(plan, "testing", verdict=None, completed=[]) + "\n\n")
+            return evidence
+
+        for result in self.assert_parity("UNAVAILABLE", ("testing.*synthetic denial",), unavailable):
+            self.assertNotIn("testing — expected final FORGEWARD evidence", result["reasons"])
 
 
 if __name__ == "__main__":
