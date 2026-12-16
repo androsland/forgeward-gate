@@ -72,8 +72,8 @@ spending limits inside your session. Normal account usage still applies.
    marker tier. Read any revocation diagnostics before relying on an
    earlier result. The host never ships or pushes.
 
-Each response is limited to 1 MiB. Leave room in partial runs for the
-host to record reviewers it could not start within that limit.
+Each response is limited to 1 MiB, including its line terminator. The host
+adds its records for skipped reviewers after checking the response size.
 Use a private, unrecorded input
 channel. Terminals can echo responses and impose much shorter line
 limits. Use a local private pipe for long responses. Never send the

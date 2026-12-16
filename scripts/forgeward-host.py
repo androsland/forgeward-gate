@@ -3,7 +3,6 @@
 import argparse
 import importlib.util
 import io
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -140,18 +139,11 @@ def collect(args, baseline, scope, runtime, operator, partial):
     if status:
         # Keep valid, plan-bound findings for diagnosis even on a failed transport.
         error = "{} review exchange failed. Reviewer stops unconfirmed.".format(runtime)
-    if len(required) < len(plan["required"]) and len(raw) <= client.RESPONSE_LIMIT:
-        try:
-            data = policy.parse(raw)
-        except ValueError:
-            return raw, error
-        if isinstance(data, dict) and isinstance(data.get("reviews"), list):
-            for name in sorted(set(plan["required"]) - set(required)):
-                missing = denied.intersection(plan["required"][name])
-                reason = "Unavailable — " + ", ".join(sorted(missing))
-                data["reviews"].append(unstarted(name, reason))
-            text = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-            raw = text.encode("utf-8", errors="backslashreplace")
+    args._skipped_reviews = []
+    for name in sorted(set(plan["required"]) - set(required)):
+        missing = denied.intersection(plan["required"][name])
+        reason = "Unavailable — " + ", ".join(sorted(missing))
+        args._skipped_reviews.append(unstarted(name, reason))
     return raw, error
 
 

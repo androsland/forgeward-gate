@@ -24,6 +24,7 @@ SEVERITIES = BLOCKING + ("Medium", "Low", "Informational")
 OID = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
 SHA256 = re.compile(r"[a-f0-9]{64}")
 REPORTED_SETTING = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
+RECEIPT_FIELDS = "agent_id model effort"
 MAX_TEXT_BYTES = 128 * 1024
 UNSAFE_CHAR = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f"
                          r"\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
@@ -205,25 +206,25 @@ def returned(row, output, plan_id, checks):
     for line in statements:
         try:
             statement = parse(line.lstrip()[len("FORGEWARD "):])
-            fields(statement, "plan_id reviewer completed limitations findings", "review")
-            require(statement["plan_id"] == plan_id and statement["reviewer"] == name,
+            require(isinstance(statement, dict) and statement.get("plan_id") == plan_id and
+                    statement.get("reviewer") == name,
                     "wrong reviewer or plan_id")
-            findings = sequence(statement["findings"], "findings")
+            # Keep bound findings even when unrelated statement fields are invalid.
+            for finding in sequence(statement.get("findings"), "findings"):
+                try:
+                    fields(finding, "severity location issue fix", "finding")
+                    require(finding["severity"] in SEVERITIES, "unknown severity")
+                    for key in ("location", "issue", "fix"):
+                        string(finding[key], key)
+                    row["findings"].append(finding)
+                except ValueError as exc:
+                    malformed = True
+                    row["reasons"].append(str(exc))
+            fields(statement, "plan_id reviewer completed limitations findings", "review")
         except ValueError as exc:
             if len(statements) == 1:
                 raise
             row["reasons"].append(str(exc))
-            continue
-        for finding in findings:
-            try:
-                fields(finding, "severity location issue fix", "finding")
-                require(finding["severity"] in SEVERITIES, "unknown severity")
-                for key in ("location", "issue", "fix"):
-                    string(finding[key], key)
-                row["findings"].append(finding)
-            except ValueError as exc:
-                malformed = True
-                row["reasons"].append(str(exc))
     require(len(statements) == 1, "duplicate FORGEWARD evidence")
     require(statements[0].startswith("FORGEWARD "), "invalid FORGEWARD evidence prefix")
     row["limitations"] = strings(statement["limitations"], "limitation")
@@ -253,13 +254,18 @@ def returned(row, output, plan_id, checks):
     return None if malformed else "".join(output.splitlines(keepends=True)[-2:])
 
 
-def launch_receipt(receipt, requested):
-    fields(receipt, "agent_id model effort", "launch receipt")
+def launch_receipt(receipt, requested, reasons):
+    schema_error = "invalid launch receipt fields (expected {})".format(RECEIPT_FIELDS)
+    require(isinstance(receipt, dict) and "agent_id" in receipt, schema_error)
     agent = string(receipt["agent_id"], "agent id")
+    malformed = set(receipt) != set(RECEIPT_FIELDS.split())
+    if malformed:
+        # An invalid receipt can still bind findings through its agent ID.
+        reasons.append(schema_error)
     conflicts = [key for key in ("model", "effort")
-                 if receipt[key] is not None and receipt[key] != requested[key]]
-    malformed = any(not safe_text(receipt[key]) or not REPORTED_SETTING.fullmatch(receipt[key])
-                    for key in conflicts)
+                 if receipt.get(key) is not None and receipt[key] != requested[key]]
+    malformed |= any(not safe_text(receipt[key]) or not REPORTED_SETTING.fullmatch(receipt[key])
+                     for key in conflicts)
     return agent, conflicts, malformed
 
 
@@ -288,7 +294,7 @@ def account(row, receipt, review, plan, plan_id):
     if state == "not-started":
         require(receipt is None and review.get("agent_id") is None, "unexpected launch receipt")
     else:
-        agent, conflicts, invalid = launch_receipt(receipt, plan["requested"])
+        agent, conflicts, invalid = launch_receipt(receipt, plan["requested"], row["reasons"])
         require(review.get("agent_id") == agent, "wrong agent id")
         row["agent_id"] = agent
         for key in conflicts:
@@ -376,13 +382,15 @@ def evaluate(plan, evidence, workspace="unchecked"):
             else:
                 reviews.setdefault(name, []).append(review)
         for name in sorted((set(receipts) & set(plan["required"])) - set(reviews)):
+            receipt_reasons = []
             try:
-                _, conflicts, invalid = launch_receipt(receipts[name], plan["requested"])
+                _, conflicts, invalid = launch_receipt(receipts[name], plan["requested"], receipt_reasons)
                 errors.extend(name + " — conflicting launch " + key for key in conflicts)
                 malformed |= invalid
             except ValueError as exc:
                 malformed = True
-                reasons.append(name + " — " + str(exc))
+                receipt_reasons.append(str(exc))
+            reasons.extend(name + " — " + msg for msg in receipt_reasons)
 
     rows = []
     agents = set()

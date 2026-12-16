@@ -24,33 +24,79 @@ catalog = ("Available model overrides:\n"
 
 
 class HostEvidence(unittest.TestCase):
-    def test_partial_run_keeps_peer_blocker_when_reason_contains_surrogate(self):
+    def partial_evidence(self):
         fixtures = life.fixtures
         plan = fixtures.make_plan("codex", "gpt-6.2-sol", request_updates=dict(
-            skip=dict.fromkeys(gate.policy.CONDITIONAL, "fixture"), targeted=[],
             capabilities={"testing": dict(state="unavailable", reason="session limitation")}))
-        scope = {key: plan[key] for key in ("repository", "base_ref", "base", "head", "profile")}
         evidence = fixtures.all_pass(plan)
         del evidence["receipts"]["testing"]
         evidence["reviews"].remove(fixtures.review(evidence, "testing"))
-        fixtures.review(evidence, "maintainability")["reason"] = "\ud800"
         blocker = fixtures.finding("High")
         fixtures.review(evidence, "compliance")["output"] = fixtures.returned_output(
             plan, "compliance", verdict="FAIL", findings=[blocker])
-        args = host.argparse.Namespace(run=plan["run_id"], directory=ROOT)
+        return plan, evidence, blocker
+
+    def finalize_partial(self, plan, submitted):
+        scope = {key: plan[key] for key in ("repository", "base_ref", "base", "head", "profile")}
+        args = host.argparse.Namespace(run=plan["run_id"], head=plan["head"], directory=ROOT)
         with mock.patch.object(host, "classify", return_value=(plan["request"], "")), \
                 mock.patch.object(gate, "prepare", return_value=plan), \
                 mock.patch.object(gate, "save"), mock.patch.object(gate, "emit"), \
-                mock.patch.object(host.client, "call", return_value=(0, gate.encoded(evidence))):
+                mock.patch.object(host.client, "call", return_value=(0, submitted)), \
+                mock.patch.object(gate, "helper", return_value=0), \
+                mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
+                mock.patch.object(gate, "load_plan", return_value=plan), \
+                mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
+                mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist:
             raw, error = host.collect(args, plan["snapshot"], scope, "codex", None, partial=True)
+            self.assertEqual(gate.finish(args, raw, error), 1)
         self.assertIsNone(error)
-        report = gate.policy.evaluate(plan, gate.policy.parse(raw), "clean")
+        persist.assert_called_once()
+        return raw, persist.call_args[0][1]
+
+    def test_partial_run_keeps_peer_blocker_when_reason_contains_surrogate(self):
+        plan, evidence, blocker = self.partial_evidence()
+        life.fixtures.review(evidence, "maintainability")["reason"] = "\ud800"
+        submitted = gate.encoded(evidence)
+        raw, report = self.finalize_partial(plan, submitted)
+        self.assertEqual(raw, submitted)
         self.assertEqual(report["decision"], "FAIL")
         self.assertIsNone(report["evidence"])
         reviews = {row["reviewer"]: row for row in report["reviewers"]}
         self.assertEqual(reviews["compliance"]["findings"], [blocker])
         self.assertIn("invalid reviewer reason", reviews["maintainability"]["reasons"])
         self.assertEqual(reviews["testing"]["state"], "not-started")
+
+    def test_partial_run_finalizes_exact_limit_and_rejects_larger_response(self):
+        plan, evidence, blocker = self.partial_evidence()
+
+        def compact_response():
+            return (json.dumps(evidence, separators=(",", ":")) + "\n").encode("utf-8")
+
+        reviews = evidence["reviews"]
+        for row in reviews:
+            row["output"] = "\n" + row["output"]
+        remaining = host.client.RESPONSE_LIMIT - len(compact_response())
+        width, extra = divmod(remaining, len(reviews))
+        for index, row in enumerate(reviews):
+            row["output"] = "x" * (width + (index < extra)) + row["output"]
+        submitted = compact_response()
+        self.assertEqual(len(submitted), 1024 * 1024)
+
+        raw, report = self.finalize_partial(plan, submitted)
+        self.assertEqual(report["decision"], "FAIL", report["reasons"])
+        self.assertEqual(raw, submitted)
+        self.assertIsNotNone(report["evidence"])
+        accounted = {row["reviewer"]: row for row in report["reviewers"]}
+        self.assertEqual(accounted["compliance"]["findings"], [blocker])
+        self.assertEqual(accounted["testing"]["state"], "not-started")
+
+        oversized = b" " + submitted
+        raw, report = self.finalize_partial(plan, oversized)
+        self.assertEqual(raw, oversized)
+        self.assertIn("input exceeds 1 MiB", report["reasons"])
+        self.assertIsNone(report["evidence"])
+        self.assertFalse(any(row["findings"] for row in report["reviewers"]))
 
 
 class Host(unittest.TestCase):

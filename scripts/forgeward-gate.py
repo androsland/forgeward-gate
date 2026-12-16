@@ -233,6 +233,9 @@ def finish(args, raw=None, transport_error=None):
                 if not isinstance(evidence, dict) or evidence.get("plan_id") != args.plan_id:
                     # Never archive unrelated client JSON as evidence for this run.
                     raise ValueError("missing or wrong plan_id for this run, policy or scope")
+                # Only the local host supplies skipped rows, after the response size check.
+                if isinstance(evidence.get("reviews"), list):
+                    evidence["reviews"].extend(getattr(args, "_skipped_reviews", ()))
             report = policy.evaluate(plan, evidence, workspace)
         except ValueError as exc:
             report = policy.evaluate(plan, None, workspace)

@@ -18,14 +18,15 @@ def _coverage(ids, empty="none"):
     return ", ".join(_display(item) for item in ids) or empty
 
 
-def _scope(plan, plan_id):
+def _scope(plan, plan_id, *, include_repository):
     lines = [f"Plan — {_display(plan_id) if plan_id else 'unavailable'}"]
     if plan is None:
         lines.append("Frozen scope unavailable.")
         return lines
+    lines.append(f"Run — {_display(plan['run_id'])}")
+    if include_repository:
+        lines.append(f"Repository — {_display(plan['repository'])}")
     lines.extend([
-        f"Run — {_display(plan['run_id'])}",
-        f"Repository — {_display(plan['repository'])}",
         f"Base — {_display(plan['base_ref'])} at {_display(plan['base'])}",
         f"Head — {_display(plan['head'])}",
         f"Profile — {_display(plan['profile'])}",
@@ -52,7 +53,7 @@ def preflight(plan, plan_id):
     request = plan["request"]
     required = plan["required"]
     targeted = [item.split(".", 1)[-1] for item in required.get("targeted", [])]
-    lines = ["Forgeward gate preflight", ""] + _scope(plan, plan_id)
+    lines = ["Forgeward gate preflight", ""] + _scope(plan, plan_id, include_repository=True)
     lines.extend([
         "",
         "Scope observations",
@@ -148,7 +149,9 @@ def render(report):
     authorization = "granted" if report["authorized"] else "withheld"
     marker = report["marker"]
     workspace = report.get("workspace") or "unreported"
-    lines = [f"Forgeward gate — {decision}", ""] + _scope(plan, report["plan_id"])
+    lines = [f"Forgeward gate — {decision}", ""] + _scope(
+        plan, report["plan_id"], include_repository=False,
+    )
     lines.extend([
         "",
         f"Workspace check — {_display(workspace)}",

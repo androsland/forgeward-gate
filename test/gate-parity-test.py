@@ -464,6 +464,71 @@ class GateParityTest(unittest.TestCase):
                     testing = next(row for row in report["reviewers"] if row["reviewer"] == "testing")
                     self.assertEqual(testing["findings"], [finding("High")])
 
+    def test_malformed_statement_preserves_only_bound_findings(self):
+        private = "-----BEGIN PRIVATE KEY-----"
+        for field, value, bound in (
+            ("unexpected", private, True),
+            ("completed", None, True),
+            ("limitations", None, True),
+            ("reviewer", None, False),
+            ("plan_id", "f" * 64, False),
+        ):
+            def contaminated(plan):
+                evidence = all_pass(plan)
+                statement, verdict = returned_output(
+                    plan, "testing", verdict="FAIL", findings=[finding("High")]).splitlines()
+                record = json.loads(statement[len("FORGEWARD "):])
+                if value is None:
+                    del record[field]
+                else:
+                    record[field] = value
+                review(evidence, "testing")["output"] = "FORGEWARD " + json.dumps(record) + "\n" + verdict
+                return evidence
+
+            with self.subTest(field=field):
+                decision = "FAIL" if bound else "INCOMPLETE"
+                diagnostic = "invalid review fields" if bound else "wrong reviewer or plan_id"
+                for report in self.assert_parity(decision, (diagnostic,), contaminated):
+                    self.assertIsNone(report["evidence"])
+                    self.assertNotIn(private, json.dumps(report))
+                    testing = next(row for row in report["reviewers"] if row["reviewer"] == "testing")
+                    self.assertEqual(testing["findings"], [finding("High")] if bound else [])
+                    self.assertFalse(testing["complete_pass"])
+
+    def test_malformed_receipt_preserves_only_bound_findings(self):
+        private = "-----BEGIN PRIVATE KEY-----"
+        for defect, decision, bound, diagnostic in (
+            ("extra", "FAIL", True, "invalid launch receipt"),
+            ("missing model", "FAIL", True, "invalid launch receipt"),
+            ("extra with conflict", "ERROR", True, "conflicting launch effort"),
+            ("missing agent", "INCOMPLETE", False, "invalid launch receipt"),
+            ("mismatched agent", "INCOMPLETE", False, "wrong agent id"),
+        ):
+            def contaminated(plan):
+                evidence = all_pass(plan)
+                receipt = evidence["receipts"]["testing"]
+                if defect != "missing model":
+                    receipt["unexpected"] = private
+                if defect == "missing model":
+                    del receipt["model"]
+                elif defect == "extra with conflict":
+                    receipt["effort"] = "low"
+                elif defect == "missing agent":
+                    del receipt["agent_id"]
+                elif defect == "mismatched agent":
+                    receipt["agent_id"] = "different-agent"
+                review(evidence, "testing")["output"] = returned_output(
+                    plan, "testing", verdict="FAIL", findings=[finding("High")])
+                return evidence
+
+            with self.subTest(defect=defect):
+                for report in self.assert_parity(decision, ("invalid launch receipt", diagnostic), contaminated):
+                    self.assertIsNone(report["evidence"])
+                    self.assertNotIn(private, json.dumps(report))
+                    testing = next(row for row in report["reviewers"] if row["reviewer"] == "testing")
+                    self.assertEqual(testing["findings"], [finding("High")] if bound else [])
+                    self.assertFalse(testing["complete_pass"])
+
     def test_finish_input_size_limit_still_checks_workspace_and_revokes(self):
         plan = make_plan(*LAUNCHES[0])
         args = Namespace(directory=Path("/example-run"), head=plan["head"], plan_id=policy.digest(plan))

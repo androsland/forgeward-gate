@@ -116,6 +116,21 @@ class GateReportTest(unittest.TestCase):
         self.assertIn("Targeted classes — money, gate, auth, secret",
                       REPORT.preflight(frozen_plan, "test-plan"))
 
+    def test_render_omits_checkout_path_from_frozen_scope(self):
+        frozen_plan = plan()
+        rendered = REPORT.render(report(frozen_plan))
+        # The old renderer exposes the checkout path in the final report.
+        self.assertNotIn(frozen_plan["repository"], rendered)
+        for expected in (
+            "Plan — test-plan", "Run — test-run",
+            f"Base — refs/heads/main at {frozen_plan['base']}",
+            f"Head — {frozen_plan['head']}", "Profile — full",
+        ):
+            self.assertIn(expected, rendered)
+        # Removing the field from both renderers would hide it from local preflight.
+        self.assertIn(f"Repository — {frozen_plan['repository']}",
+                      REPORT.preflight(frozen_plan, "test-plan"))
+
     def test_render_preserves_blockers_and_gaps_when_error_takes_precedence(self):
         result = report(plan(), decision="ERROR")
         result["workspace"] = "unchecked"
@@ -232,7 +247,7 @@ class GateReportTest(unittest.TestCase):
         ]
         result["reviewers"] = [targeted]
         rendered = REPORT.render(result)
-        self.assertEqual(rendered.count(escaped), 7)
+        self.assertEqual(rendered.count(escaped), 6)
         self.assertTrue(all(char == "\n" or char.isprintable() for char in rendered))
 
 
