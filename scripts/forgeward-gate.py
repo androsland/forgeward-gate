@@ -195,6 +195,7 @@ def finish(args, raw=None, transport_error=None):
                   reasons=[], authorized=False, marker=None)
     writable = False
     success = False
+    read_error = None
     try:
         input_error = None
         try:
@@ -202,7 +203,9 @@ def finish(args, raw=None, transport_error=None):
         except ValueError as exc:
             input_error = str(exc)
         except OSError:
-            raw = b""
+            read_error = "Could not read evidence input"
+        except KeyboardInterrupt:
+            read_error = "Evidence input interrupted"
         # Always check once, including missing/bad input and cancellation. Never
         # take a workspace result from the evidence or a previous invocation.
         guard_error = None
@@ -224,10 +227,12 @@ def finish(args, raw=None, transport_error=None):
             snapshot_error = str(exc)
         try:
             require(input_error is None, input_error)
-            evidence = policy.parse(raw)
-            if not isinstance(evidence, dict) or evidence.get("plan_id") != args.plan_id:
-                # Never archive unrelated client JSON as evidence for this run.
-                raise ValueError("missing or wrong plan_id for this run, policy or scope")
+            evidence = None
+            if read_error is None:
+                evidence = policy.parse(raw)
+                if not isinstance(evidence, dict) or evidence.get("plan_id") != args.plan_id:
+                    # Never archive unrelated client JSON as evidence for this run.
+                    raise ValueError("missing or wrong plan_id for this run, policy or scope")
             report = policy.evaluate(plan, evidence, workspace)
         except ValueError as exc:
             report = policy.evaluate(plan, None, workspace)
@@ -236,10 +241,10 @@ def finish(args, raw=None, transport_error=None):
         for diagnostic in (guard_error, snapshot_error):
             if diagnostic:
                 report["reasons"].append(safe_diagnostic(diagnostic))
-        if transport_error:
+        if transport_error or read_error:
             report["decision"] = "ERROR"
         if report["decision"] == "PASS":
-            # Make sure evidence is durable before invoking the existing writer.
+            # Atomically replace each report file before invoking the existing writer.
             persist(directory, report)
             status = helper("write-marker", plan["base_ref"], ",".join(sorted(plan["required"])),
                             plan["base"], plan["head"], plan["run_id"], plan["profile"])
@@ -254,6 +259,8 @@ def finish(args, raw=None, transport_error=None):
         report["reasons"].append(safe_diagnostic(str(exc)) or "Interrupted during finalization")
     finally:
         if not success:
+            if read_error:
+                report["reasons"].append(read_error)
             if transport_error:
                 report["reasons"].append(safe_diagnostic(transport_error))
             try:

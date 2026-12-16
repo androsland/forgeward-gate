@@ -208,8 +208,10 @@ findings remain visible even when another condition takes priority.
 `report.json` carries the frozen plan, plan ID, evidence, workspace status,
 reviewer details, reasons, `evidence_decision`, final `decision`,
 `authorized` and `marker`. A malformed envelope may be represented by null
-evidence. Invalid plan or local I/O errors can preclude evaluation and
-leave only a diagnostic. The adapter checks the workspace once even on
+evidence. A failed read of the evidence stream is an execution error.
+An empty stream that was read successfully is missing evidence. Invalid
+plans or local I/O errors can preclude evaluation and leave only a
+diagnostic. The adapter checks the workspace once even on
 cancellation. Only a local PASS invokes the unchanged writer. Success
 yields STANDARD_PASS for standard or PASS for full. A writer or revocation
 failure is ERROR. After the snapshot every non-success attempts another frozen-head revoke,

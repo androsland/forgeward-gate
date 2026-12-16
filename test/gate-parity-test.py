@@ -496,6 +496,48 @@ class GateParityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input exceeds 1 MiB"):
             gate.prepare(None, over_limit)
 
+    def test_finish_distinguishes_input_failure_from_empty_input_and_cancelled_evidence(self):
+        plan = make_plan(*LAUNCHES[0])
+        args = Namespace(directory=Path("/example-run"), head=plan["head"], plan_id=policy.digest(plan))
+        cancelled = dict(all_pass(plan), outcome="cancelled", reason="Operator cancelled")
+        detail = "client detail that must not appear"
+        cases = (
+            (OSError(detail), 0, "ERROR", "INCOMPLETE", "Could not read evidence input"),
+            (OSError(detail), 1, "ERROR", "ERROR", "Could not read evidence input"),
+            (KeyboardInterrupt(detail), 0, "ERROR", "INCOMPLETE", "Evidence input interrupted"),
+            (KeyboardInterrupt(detail), 1, "ERROR", "ERROR", "Evidence input interrupted"),
+            (b"", 0, "INCOMPLETE", "INCOMPLETE", "malformed JSON evidence"),
+            (gate.encoded(cancelled), 0, "CANCELLED", "CANCELLED", "cancelled — Operator cancelled"),
+        )
+        for data, guard_status, decision, evidence_decision, diagnostic in cases:
+            with self.subTest(data=type(data).__name__, guard_status=guard_status, decision=decision):
+                stream = mock.Mock()
+                if isinstance(data, BaseException):
+                    stream.buffer.read.side_effect = data
+                else:
+                    stream.buffer.read.return_value = data
+                with mock.patch.object(gate.sys, "stdin", stream), \
+                        mock.patch.object(gate, "load_plan", return_value=plan), \
+                        mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
+                        mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
+                        mock.patch.object(gate, "helper", side_effect=[guard_status, 0]) as helper, \
+                        mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist, \
+                        mock.patch.object(gate, "emit"):
+                    self.assertEqual(gate.finish(args), 1)
+                self.assertEqual(helper.call_args_list, [
+                    mock.call("workspace-guard", "check", (args.directory / "snapshot").as_posix()),
+                    mock.call("write-marker", "--revoke", args.head),
+                ])
+                report = persist.call_args[0][1]
+                self.assertIn(diagnostic, report["reasons"])
+                self.assertNotIn(detail, json.dumps(report))
+                self.assertEqual(report["workspace"], "changed" if guard_status else "clean")
+                self.assertEqual(report["decision"], decision)
+                self.assertEqual(report["evidence_decision"], evidence_decision)
+                self.assertEqual(report["evidence"], cancelled if decision == "CANCELLED" else None)
+                self.assertIsNone(report["marker"])
+                self.assertFalse(report["authorized"])
+
     def test_failed_terminal_revoke_reports_earlier_pass_risk(self):
         plan = make_plan(*LAUNCHES[0])
         args = Namespace(directory=Path("/example-run"), head=plan["head"], plan_id=policy.digest(plan))

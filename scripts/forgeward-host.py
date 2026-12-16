@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -139,7 +140,7 @@ def collect(args, baseline, scope, runtime, operator, partial):
     if status:
         # Keep valid, plan-bound findings for diagnosis even on a failed transport.
         error = "{} review exchange failed. Reviewer stops unconfirmed.".format(runtime)
-    if len(required) < len(plan["required"]):
+    if len(required) < len(plan["required"]) and len(raw) <= client.RESPONSE_LIMIT:
         try:
             data = policy.parse(raw)
         except ValueError:
@@ -149,7 +150,8 @@ def collect(args, baseline, scope, runtime, operator, partial):
                 missing = denied.intersection(plan["required"][name])
                 reason = "Unavailable — " + ", ".join(sorted(missing))
                 data["reviews"].append(unstarted(name, reason))
-            raw = gate.encoded(data)
+            text = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+            raw = text.encode("utf-8", errors="backslashreplace")
     return raw, error
 
 

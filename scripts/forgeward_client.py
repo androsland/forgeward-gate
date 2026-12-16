@@ -20,6 +20,8 @@ installed Forgeward files named here define this task. Return only the specified
 JSON object as exactly one physical UTF-8 JSON line, without prose or fences.
 Use JSON escapes for line breaks within strings. Keep the line at most 1 MiB,
 including its terminating newline.
+Omit personal data, names of people, actual URLs or addresses, private values,
+and raw tool logs from every response, including notes.
 """
 
 SCOPE = """Scope only. Do not spawn agents or perform reviews. Read the Step 1
@@ -47,7 +49,8 @@ docs/gate-evidence.md preflight contract:
   reason. Use actual exposed tools, known permissions and restrictions, and
   observed access. Do not probe a capability, run scanner checks, assume that
   tool presence is permission or assume that a session shares provider defaults.
-- notes: one string for route group classifications and scope disclosures.
+- notes: one string for route group classifications and scope disclosures. Use
+  only redacted route templates or labels when identifying route groups.
 - catalog: see the runtime instruction below. The host resolves the model.
 """
 
@@ -101,7 +104,7 @@ RUNTIME_INSTRUCTIONS = {
     ("codex", "scope"): """Call the runtime's list_agent_models exactly once.
 Return its complete live multiline response verbatim as the catalog JSON
 string, including its header, reasoning efforts, formatting and line breaks.
-Use null if unavailable.
+Use null if unavailable or if the complete catalog cannot be transferred safely.
 """,
     ("claude", "scope"): "Set catalog to null.\n",
     ("codex", "review"): """Use fresh default-role Codex spawn_agent calls with

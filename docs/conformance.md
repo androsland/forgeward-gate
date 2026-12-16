@@ -53,7 +53,9 @@ spending limits inside your session. Normal account usage still applies.
    exact response to the host on standard input as one UTF-8 JSON line.
    Keep the host's private run directory out of the conversation. The
    host applies the profile and resolves Codex settings against the live
-   catalog in the response. Scope disclosures go in `scope.json`.
+   catalog in the response. Scope disclosures go in `scope.json`. Use
+   redacted route templates and generic labels. Exclude real addresses,
+   identifiers and personal data.
 3. Review the printed preflight. Unknown capabilities can proceed.
    Known denials stop dispatch unless you explicitly add `--partial`.
    Partial mode omits only reviewers with denied work. A global launch or
@@ -70,7 +72,9 @@ spending limits inside your session. Normal account usage still applies.
    marker tier. Read any revocation diagnostics before relying on an
    earlier result. The host never ships or pushes.
 
-Each response is limited to 1 MiB. Use a private, unrecorded input
+Each response is limited to 1 MiB. Leave room in partial runs for the
+host to record reviewers it could not start within that limit.
+Use a private, unrecorded input
 channel. Terminals can echo responses and impose much shorter line
 limits. Use a local private pipe for long responses. Never send the
 exchange to a shell for execution. The operator is trusted to relay

@@ -67,6 +67,9 @@ class Client(unittest.TestCase):
                     self.assertIn("exactly one physical UTF-8 JSON line, without prose or fences", request)
                     self.assertIn("Use JSON escapes for line breaks within strings", request)
                     self.assertIn("at most 1 MiB,\nincluding its terminating newline", request)
+                    self.assertIn("Omit personal data, names of people, actual URLs or addresses, private values,",
+                                  request)
+                    self.assertIn("raw tool logs from every response, including notes", request)
                     self.assertEqual("Load the native Forgeward plugin" in output, runtime == "claude")
                     self.assertNotIn("réponse privée", output)
                     self.assertNotIn("/private/host", output)
@@ -111,6 +114,7 @@ class Client(unittest.TestCase):
         self.assertIn("Do not probe a capability", scope)
         self.assertIn("list_agent_models exactly once", scope)
         self.assertIn("complete live multiline response verbatim", scope)
+        self.assertIn("redacted route templates or labels", scope)
         self.assertIn("Set catalog to null", client.prompt("claude", "scope", SCOPE))
 
         codex = client.prompt("codex", "review", review_request("codex"))

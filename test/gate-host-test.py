@@ -23,6 +23,36 @@ catalog = ("Available model overrides:\n"
            "- `gpt-6.2-sol`: Synthetic. Reasoning efforts: low, medium, high.\n")
 
 
+class HostEvidence(unittest.TestCase):
+    def test_partial_run_keeps_peer_blocker_when_reason_contains_surrogate(self):
+        fixtures = life.fixtures
+        plan = fixtures.make_plan("codex", "gpt-6.2-sol", request_updates=dict(
+            skip=dict.fromkeys(gate.policy.CONDITIONAL, "fixture"), targeted=[],
+            capabilities={"testing": dict(state="unavailable", reason="session limitation")}))
+        scope = {key: plan[key] for key in ("repository", "base_ref", "base", "head", "profile")}
+        evidence = fixtures.all_pass(plan)
+        del evidence["receipts"]["testing"]
+        evidence["reviews"].remove(fixtures.review(evidence, "testing"))
+        fixtures.review(evidence, "maintainability")["reason"] = "\ud800"
+        blocker = fixtures.finding("High")
+        fixtures.review(evidence, "compliance")["output"] = fixtures.returned_output(
+            plan, "compliance", verdict="FAIL", findings=[blocker])
+        args = host.argparse.Namespace(run=plan["run_id"], directory=ROOT)
+        with mock.patch.object(host, "classify", return_value=(plan["request"], "")), \
+                mock.patch.object(gate, "prepare", return_value=plan), \
+                mock.patch.object(gate, "save"), mock.patch.object(gate, "emit"), \
+                mock.patch.object(host.client, "call", return_value=(0, gate.encoded(evidence))):
+            raw, error = host.collect(args, plan["snapshot"], scope, "codex", None, partial=True)
+        self.assertIsNone(error)
+        report = gate.policy.evaluate(plan, gate.policy.parse(raw), "clean")
+        self.assertEqual(report["decision"], "FAIL")
+        self.assertIsNone(report["evidence"])
+        reviews = {row["reviewer"]: row for row in report["reviewers"]}
+        self.assertEqual(reviews["compliance"]["findings"], [blocker])
+        self.assertIn("invalid reviewer reason", reviews["maintainability"]["reasons"])
+        self.assertEqual(reviews["testing"]["state"], "not-started")
+
+
 class Host(unittest.TestCase):
     call = life.Lifecycle.call
     git = life.Lifecycle.git
@@ -152,6 +182,27 @@ class Host(unittest.TestCase):
         self.assertIn("scope exchange failed", str(report["reasons"]))
         self.assertNotIn("private diagnostic", str(report))
         self.assertNotIn("review", self.events)
+
+    def test_partial_run_keeps_multibyte_results_below_input_limit(self):
+        self.observation["capabilities"]["testing"] = dict(state="unavailable", reason="session limitation")
+
+        def permitted(payload, evidence):
+            self.assertNotIn("testing", payload["required"])
+            del evidence["receipts"]["testing"]
+            evidence["reviews"] = [row for row in evidence["reviews"] if row["reviewer"] != "testing"]
+            self.assertEqual(len(evidence["reviews"]), 3)
+            for row in evidence["reviews"]:
+                row["output"] = "𐐀" * 30000 + "\n" + row["output"]
+            raw = (json.dumps(evidence, ensure_ascii=False) + "\n").encode("utf-8")
+            self.assertLess(len(raw), host.client.RESPONSE_LIMIT)
+            self.assertGreater(len(gate.encoded(evidence)), host.client.RESPONSE_LIMIT)
+            return 0, raw
+
+        self.reply = permitted
+        report = self.invoke("UNAVAILABLE", profile="full", partial=True)
+        states = {row["reviewer"]: row["state"] for row in report["evidence"]["reviews"]}
+        self.assertEqual(states, dict(compliance="returned", maintainability="returned",
+                                      security="returned", testing="not-started"))
 
     def test_workspace_mutation_and_wrong_plan(self):
         def mutate(payload, evidence):
