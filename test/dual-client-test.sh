@@ -443,13 +443,13 @@ gate_1d="$(sed -n '/^### Step 1d — targeted classes$/,/^## Step 2 — /p' "$SK
 [ "$gate_tbl_rows" -ge 13 ] && has "$gate_tbl" '| `targeted-reviewer` |' \
   && ok "Step 1's table fires targeted-reviewer" \
   || nok "Step 1 table fires targeted-reviewer" "table-rows=$gate_tbl_rows"
-has "$gate_tbl" '| `compliance-reviewer` | **both profiles**' \
+has "$gate_tbl" '| `compliance-reviewer` | **every profile**' \
   && has "$gate_tbl" '| `security-reviewer` | **full and auto**' \
   && has "$(cat "$SKILL_GATE")" 'Use **auto by default**' \
   && has "$gate_step3" 'The vulnerability review is missing. Run /forgeward:gate --full ASAP.' \
   && has "$gate_step3" 'In Codex, also give the native invocation `$gate --full` for that review.' \
   && has "$(cat "$PLUGIN/agents/compliance-reviewer.md")" 'COMPLIANCE VERDICT: PASS' \
-  && ok "standard requires compliance and a visible reminder, full adds security" \
+  && ok "every profile requires compliance, auto and full add security, and the reminder is visible" \
   || nok "profile routing and final reminder"
 # Derived, never copied: the tests-only exemption bullet must read the same in Step 1d and
 # in the reviewer. Each extraction has a floor so two empty cuts cannot agree.
