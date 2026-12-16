@@ -1,9 +1,9 @@
 {
   "name": "forgeward-gate",
-  "version": "0.42.1",
+  "version": "0.43.0",
   "private": true,
   "description": "Tooling/test metadata for the dual-client Forgeward gate plugin.",
   "scripts": {
-    "test": "bash test/gate-test.sh && bash test/pre-push-test.sh && bash test/gate-profiles-test.sh && bash test/version-check-test.sh && bash test/merged-prs-landed-test.sh && bash test/dual-client-test.sh && python3 -I test/codex-reviewers-test.py && bash test/windows-hooks-test.sh && bash test/rules-test.sh && bash test/transcript-audit-test.sh && bash test/pentest-test.sh && python3 -I -B test/gate-parity-test.py && python3 -I -B test/gate-report-test.py && python3 -I -B test/gate-lifecycle-test.py && python3 -I -B test/gate-fixture-test.py && python3 -I -B test/gate-conformance-test.py && python3 -I -B test/gate-assurance-test.py && python3 -I -B test/gate-client-test.py && python3 -I -B test/gate-host-test.py"
+    "test": "bash test/gate-test.sh && bash test/pre-push-test.sh && bash test/gate-profiles-test.sh && bash test/version-check-test.sh && bash test/merged-prs-landed-test.sh && bash test/dual-client-test.sh && python3 -I test/codex-reviewers-test.py && bash test/windows-hooks-test.sh && bash test/rules-test.sh && bash test/transcript-audit-test.sh && bash test/pentest-test.sh && python3 -I -B test/gate-parity-test.py && python3 -I -B test/gate-report-test.py && python3 -I -B test/gate-lifecycle-test.py && python3 -I -B test/gate-incremental-test.py && python3 -I -B test/gate-fixture-test.py && python3 -I -B test/gate-conformance-test.py && python3 -I -B test/gate-assurance-test.py && python3 -I -B test/gate-client-test.py && python3 -I -B test/gate-host-test.py"
   }
 }

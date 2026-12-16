@@ -109,13 +109,102 @@ PLAN
   A new plan is exclusive to its run directory. `preflight.txt` is the
   human view. A digest is a binding to the original plan, never proof of
   the origin of that plan.
-* For a continuation, read the private report, compare the scope and
-  constraints, and give the new preflight `--previous /absolute/path/report.json`.
-  Matching repository, policy and runtime are required. Prior known denials
+* For a continuation, give the new preflight `--previous last`, or
+  `--previous /absolute/path/report.json` for a private copy of that same
+  report. Matching repository, policy and runtime are required. An explicit
+  path that cannot be read, or that comes from another repository or runtime,
+  stops preflight as before; `last` runs every reviewer instead. Prior known denials
   still applicable to this plan survive omitted and unknown observations.
-  A new explicit observation with a reason can supersede them. No findings,
-  receipts or positive votes cross runs. There is no global session cache.
-  Keep a private copy if the temporary artifact root is periodically cleared.
+  With `last`, a run that stopped before review (`launch-failed` or `cancelled`)
+  passes on no denials, because its launch denial may be a failed scope exchange,
+  and neither does a run whose malformed evidence was withheld with its outcome.
+  A carried denial too long to fit a request drops the hints, not the run.
+  A new explicit observation with a reason can supersede them. There is no
+  global session cache. Keep a private copy if the temporary artifact root is
+  periodically cleared. `--fresh` forces a full run. With neither flag,
+  preflight reuses nothing and the plan carries no `reuse` section.
+
+### Incremental reruns
+
+A rerun keeps the full current `base...HEAD` diff as the source of required
+reviewers and coverage IDs. The delta from the previous reviewed head to the
+current head only decides which earlier complete passes stay valid. The
+design and its reasons are in `docs/incremental-reruns-design.md`.
+
+* **Trust.** The report file and any digest a caller gives prove nothing
+  alone. The engine keeps one ledger entry per branch in the Git common
+  directory, `forgeward-gate-ledger/<branch>.json`. Preflight marks it
+  `started` and finish marks it `finished`, with the report's SHA-256, path,
+  decision and finish time. A previous report is trusted only when it hashes
+  to the branch's latest `finished` entry, recomputes to its own recorded
+  result, and names the same run, head and plan as that entry. A run that
+  never finished leaves `started` behind, so the next run reuses nothing, and
+  so does a run whose entry was replaced, or whose commit a newer gate run
+  started on, before its own finish recorded it, and a run that finished
+  with uncommitted tracked changes in the checkout. Finish closes the ledger
+  of the branch preflight recorded, even if the checkout has moved.
+* **Full run instead of reuse.** Any of these means every required reviewer
+  runs, with the reason in the preflight table:
+  * `--fresh`
+  * no earlier gate run on this branch, or the last run did not finish
+  * a report that is unreadable or does not match
+  * a detached head
+  * a different repository, base ref, base commit, profile, launch settings
+    or engine (the bundled scripts, rule packs, gate skill and this contract)
+  * the previous run's workspace was not clean
+  * uncommitted tracked changes now
+  * the previous head is not an ancestor of the current head
+  * the base merged into the branch
+  * a later gate run, from any branch, on the previous run's commit, or any
+    other run on the current commit since
+  * the evidence is more than 24 hours old or dated in the future
+  * any changed path outside the impact classes
+* **Per reviewer.** An earlier result is reused only when all of these hold:
+  * it was a complete pass of that reviewer's current coverage IDs;
+  * the rubric bytes and capability states are the same;
+  * it was itself freshly launched. Reuse is one hop, and its age is counted
+    from that original review;
+  * no path in the delta can affect it.
+
+  The impact classes:
+  * **CI workflows** (`.github/workflows/<name>.yml`, `.gitlab-ci.yml`,
+    `.circleci/config.yml`) and **test files in test directories outside
+    served directories:** leave seo and accessibility reusable.
+  * **CODEOWNERS:** reruns compliance, security, targeted, maintainability
+    and privacy.
+  * **Root documentation files** (README, CHANGELOG, CONTRIBUTING and
+    similar at the root): keep ai-output, data-migration, performance and
+    supply-chain reusable. Testing reruns, because a test can assert a
+    document's text.
+  * **Anything else, any symlink or submodule, and agent instruction files:**
+    a full run. A file extension alone never narrows impact.
+* **Preflight output.** The summary lists the previous run, the delta paths
+  with their classes, and a table of each required reviewer with `run` or
+  `reuse` and why, then `LAUNCH=` and `REUSE=` lines after `ACHIEVABLE=`.
+  Launch exactly the `LAUNCH` reviewers. The envelope covers those only:
+  a review or receipt for a reused reviewer is malformed, and so is a `reused`
+  key, which only the engine writes. The engine then inserts nothing, and the
+  launched reviewers' findings still count.
+* **Finish.** The engine re-checks every reuse condition independently,
+  including the delta and the age at finish time. Only then does it insert each
+  reused result verbatim: the earlier receipt, the stored review with its
+  retained output, and its origin (report digest, plan ID, run, head and review
+  time). A reused review is checked against the plan ID it was written for,
+  never rewritten to the new one. If any check fails, nothing is inserted,
+  those reviewers are missing evidence and the run cannot pass. The marker is
+  written as before, for the exact current base and head. It is never read
+  as evidence.
+* **Non-goals.** These are stated so they are not read as coverage:
+  * Not watched by this run: another branch's ledger entry. Anything that can
+    write the Git common directory as the user can already forge a run file
+    and a marker, and the ledger adds nothing beyond that.
+  * Cannot see: a CI workflow change that alters how a public site is built
+    or deployed. It leaves seo and accessibility reusable, so pass `--fresh`
+    when a branch changes deployment.
+  * Cannot see: changes outside the repository, such as a new advisory or a
+    dependency resolved without a lockfile change. The 24-hour limit bounds
+    them.
+  * Cannot see: a custom static root that serves a test directory.
 
 ## Results and accountability
 
@@ -203,7 +292,8 @@ the separate launch receipts, plan binding, severity and coverage. It cannot
 observe a runtime's mailbox or interpret the truth of testimony. A receipt
 is keyed by bare name and holds the unique actual ID and reported model
 and effort, with null for either unreported setting. Conflicts are errors.
-Include exactly one review per required name. States are `returned`,
+Include exactly one review per name on the `LAUNCH` line, which is every
+required name when the plan reuses nothing. States are `returned`,
 `unavailable` (a final denial of required work), `errored`, `stopped`,
 `unconfirmed`, and `not-started`. The latter has null agent ID and no
 receipt. Only the first two have final output. Use an empty string for
@@ -279,6 +369,9 @@ approved artifact channel with an authenticated producer and protected
 metadata. Reading both pins from the candidate itself establishes no trust.
 Drop evidence if provenance cannot be established. No signer, remote
 transport, external account or approval flow is installed by Forgeward.
+A bundle never carries a reused result: `assess` refuses evidence with a
+`reused` key, because a reused result is the earlier local run's verdict.
+Produce independent evidence for a plan from a `--fresh` run.
 
 ```bash
 python3 -I -S -B "$plugin/scripts/forgeward-gate.py" assess "$expected_plan" "$bundle_sha256" --json < bundle.json

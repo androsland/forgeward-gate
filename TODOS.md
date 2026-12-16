@@ -2187,6 +2187,70 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   shape. Fix it before one does, at one place that maps aliases to IDs; a looser string
   comparison would accept a model the plan never named. (reviewer-output screen,
   2026-12-16) **Priority:** P3
+- **The screen's shapes are written out by hand in the reviewer instructions, and
+  nothing ties that list to the patterns.** `skills/gate/SKILL.md` Step 2b and
+  `docs/gate-evidence.md` describe what `CREDENTIAL` and `EMAIL` reject in plain words,
+  and `agents/targeted-reviewer.md` repeats one shape. If a pattern changes, the prose
+  goes stale and reviewers are told the wrong rules while every test stays green.
+  The fix is one assertion that feeds each documented shape through `screen()`. A
+  prose-presence check would prove nothing. (gate on fix/reviewer-output-screen:
+  maintainability and testing, Low, 2026-12-16) **Priority:** P3
+- **`string(..., field=True)` screens a field twice, and `screened`'s `where` has one
+  caller.** `screened()` runs `screen()`, then the unchanged `safe_text` check runs it
+  again. The behaviour is correct, because the first `require` already stops. Compute
+  the failure once, and fold the `" of the field"` suffix into the field path.
+  (gate on fix/reviewer-output-screen: maintainability, Low, 2026-12-16)
+  **Priority:** P3
+- **`account()` relies on `screen()` checking size first.**
+  `require(bounded_text(output), diagnostic)` takes its message from `screened()`. That
+  message is non-empty whenever `bounded_text` fails, only because `screen()` checks the
+  size before anything else. If someone reorders it, the message could be `None`.
+  Either require `screened(...)` directly or say so at the call site. (gate on
+  fix/reviewer-output-screen: maintainability, Low, 2026-12-16) **Priority:** P3
+- **The retained reason strings changed shape in 0.42.1.** They are diagnostics, not a
+  contract, and no tracked consumer matches the old bare `invalid output`. Recorded so a
+  downstream script that does is recognisable from the symptom. (gate on
+  fix/reviewer-output-screen: api-contract, Low, 2026-12-16) **Priority:** P3
+- **Incremental reruns: the impact classes are deliberately few.** Only CI workflows,
+  CODEOWNERS, test files in test directories and root documentation narrow impact;
+  every other path means a full rerun, so a fix in application code saves nothing.
+  Widening a class needs its own case for each excluded reviewer, written into the
+  design's table, plus a must-not-fire fixture. Never add a class keyed on an extension
+  alone. (incremental reruns design, 2026-12-16) **Priority:** P3
+- **A branch name can collide with another branch's marker or ledger path.** Git accepts
+  both `release` and `release.json/hotfix`, and markers (`forgeward-gate-markers/<branch>.json`)
+  and the 0.43.0 ledger (`forgeward-gate-ledger/<branch>.json`) need `release.json` to be a
+  file for one and a directory for the other, so whichever branch is gated second cannot
+  write there. Measured: `git check-ref-format --branch release.json/hotfix` exits 0 and
+  `mkdir -p` over the existing file fails. It fails closed (no marker, no PASS), never open.
+  Fix both stores at once with a file name no branch component can take (Git forbids `~`
+  in ref names); fixing the ledger alone still leaves the marker write failing after every
+  reviewer has run. (Codex outside voice on feat/incremental-rerun, 2026-12-16)
+  **Priority:** P3
+- **`verify` cannot recompute a report whose evidence a malformed reply nulled.** One
+  malformed reply sets `evidence` to null while the rows keep every other reviewer's
+  accounting, so `recompute()` sees only missing rows and exits 2 with `report disagrees
+  with recomputed evidence` instead of 1. Measured identical on the 0.42.1 engine
+  (9a64f07) and 0.43.0, so this is not new. Reuse does not depend on it: it re-accounts
+  `reusable` entry by entry (test 05). A fix would let recompute account the retained
+  rows without the withheld text. (Codex outside voice on feat/incremental-rerun,
+  2026-12-16) **Priority:** P3
+- **The H1 compatibility test needs commit 9a64f07 in the clone.** `test/gate-incremental-test.py`
+  extracts the 0.42.1 engine from Git to prove a run without reuse flags is byte-identical.
+  CI checks out full history, so it passes there; a shallow clone fails with a message
+  naming `git fetch --unshallow`. It stays true only while fix/reviewer-output-screen lands
+  by merge, never squash. Checked-in fixtures would remove the dependency.
+  (Codex outside voice on feat/incremental-rerun, 2026-12-16) **Priority:** P3
+- **Reuse does not bind a reviewer's launch context beyond its coverage.** The targeted
+  classes are part of the request, so a change reruns `targeted`. The privacy reviewer's
+  site posture per route group (Step 1a), and the host's scope notes, are not: they go to
+  the reviewer and never into the plan. A reclassification on an unchanged commit can
+  therefore reuse a privacy review made under another posture. A changed `robots.txt`,
+  config or route file is an unknown path and already means a full run, so what this
+  misses is the orchestrator's own judgement changing between runs. The fix is a request
+  field for the posture that both clients send and the plan binds, which is a contract
+  change for the skill and the host. (Codex outside voice on feat/incremental-rerun,
+  2026-12-16) **Priority:** P2
 
 ## Enforcement boundary
 

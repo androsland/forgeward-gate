@@ -22,6 +22,14 @@ branch update authorized by a standard marker in the installed Git hook.
 Ask for a full Forgeward review as soon as possible. A full pass clears the warning
 for the reviewed changes. Unrelated commands stay quiet.
 
+**Reruns are incremental.** After a run that did not pass, the next run on the
+same branch launches only the reviewers whose results were missing, failed or
+incomplete, or that the changes since can affect. It reuses the rest from the
+earlier run, marked as reused. The preflight table says which reviewers run and
+why. Add `--fresh` to launch every required reviewer, and use it when a branch
+changes how a public site is deployed. The rules are in
+[`docs/gate-evidence.md`](docs/gate-evidence.md#incremental-reruns).
+
 ### Permissions and authorization
 
 The assistant handles the Git metadata writes that begin and finalize the gate.

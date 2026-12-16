@@ -44,6 +44,7 @@ class HostEvidence(unittest.TestCase):
                 mock.patch.object(gate, "save"), mock.patch.object(gate, "emit"), \
                 mock.patch.object(host.client, "call", return_value=(0, submitted)), \
                 mock.patch.object(gate, "helper", return_value=0), \
+                mock.patch.object(gate, "helper_output", return_value=(0, b"")), \
                 mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
                 mock.patch.object(gate, "load_plan", return_value=plan), \
                 mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \

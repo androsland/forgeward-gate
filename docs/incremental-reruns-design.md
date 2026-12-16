@@ -21,22 +21,33 @@ caller reports. The engine keeps its own record.
 - **Path:** `<git common dir>/forgeward-gate-ledger/<branch>.json`, one file per branch,
   the branch name taken from `git symbolic-ref --quiet --short HEAD` and checked with
   `git check-ref-format --branch`. The resolved path must stay inside the ledger
-  directory. A detached HEAD has no ledger: no reuse, no ledger write.
+  directory. A detached HEAD has no ledger: no reuse, no ledger write. Finish closes the
+  ledger of the branch preflight recorded, read from its private copy, never the branch
+  checked out at finish, so a checkout switched during review never writes another
+  branch's ledger. A run directory without that copy writes no ledger at all.
+- **Preflight records:** every preflight, on any branch or a detached HEAD and with or
+  without a reuse flag, writes its run id to `<git common dir>/forgeward-gate-preflights/<commit>`.
+  A run file cannot say whether another run reviewed a commit since the previous run on
+  this branch, because this run's own revoke has just replaced it. These files are kept
+  forever, one small file per commit preflighted, as run files are.
 - **Writers:** `forgeward-gate.py` only, by temp file plus `os.replace` in the same
   directory (the `save()` pattern).
   - **preflight** writes a `started` entry for this run as its last step, after
-    `plan.json`. It embeds the entry it replaced as `superseded`. A preflight that
+    `plan.json`. It embeds the entry it replaced as `superseded` when that entry is
+    `finished`, and null otherwise, so interrupted runs never nest. A preflight that
     cannot write it fails: without it, an interrupted run would leave an older
     finished entry looking current.
   - **finish** replaces it with a `finished` entry after the last `report.json` is
     persisted, on every outcome that produced a report (PASS or not). It writes only
-    if the file still holds this run's exact `started` bytes; otherwise it writes
-    nothing and the report says so.
+    if the file still holds this run's exact `started` bytes, which preflight also
+    keeps as `<RUN_DIR>/ledger.json` so the nested `superseded` entry is bound too;
+    otherwise it leaves an unfinished entry (below). A ledger problem is printed on
+    stderr.
 - **Entry fields:** `schema` (1), `state` (`started` or `finished`), `branch`,
   `repository`, `base_ref`, `base`, `head`, `run_id`, `profile`, `plan_id`, `engine`;
-  `started` adds `superseded` (the previous entry or null); `finished` adds
+  `started` adds `superseded` (the previous finished entry or null); `finished` adds
   `report_sha256`, `report_path` (absolute), `decision`, `finished_at` (integer Unix
-  seconds from the engine's clock) and `closing_run_id`: the id the terminal
+  seconds from the engine's clock, below 2**32 so every platform can display it) and `closing_run_id`: the id the terminal
   `--revoke` printed on a non-PASS finish, or null after a PASS or a revoke that
   printed none. A `finished` entry carries no `superseded`.
 - **An entry that cannot be used** (unparseable, wrong fields or schema, another
@@ -51,6 +62,17 @@ caller reports. The engine keeps its own record.
   report the gate's own write. Instead finish checks this branch's entry byte-for-byte.
   Other branches' entries are not checked by this run, exactly as other branches'
   markers are not.
+- **No lock, deliberately, and an overlap on one commit is fail-closed.** Finish checks
+  its started entry and then replaces it, so another run's write can land between the
+  two. A run that finds its entry already replaced cannot record its outcome, so it
+  leaves an unfinished entry instead: the next run reuses nothing rather than trusting
+  whichever finished entry survived. A newer run on the same commit records its run id
+  before it touches the ledger, so after its save finish reads the run file for its own
+  head again, and leaves an unfinished entry if it no longer holds this run's id or its
+  closing id. It also leaves one when the workspace check reported clean but the
+  checkout has uncommitted tracked changes: the check sees only what changed during
+  review, so an edit present from the start would otherwise read as a clean run. Overlapping runs on one branch share one checkout, where the workspace
+  guard already fails the earlier run, so the cost is one full rerun.
 - **Threat model unchanged:** anything that can write the git common dir as the user
   can already forge a run file and a marker. The ledger adds no capability beyond that.
   It exists so that a stale, altered, foreign or cherry-picked report cannot be reused
@@ -75,7 +97,13 @@ caller reports. The engine keeps its own record.
   negative hints and raises on an unrelated report) is kept. With `last`, negative hints
   are carried only from a report whose digest matched the ledger, and a report from
   another runtime or repository is skipped (no hints, no reuse, reason stated) rather
-  than raised, so switching runtime never makes preflight fail.
+  than raised, so switching runtime never makes preflight fail. Nor are hints carried
+  from a run that stopped before review (outcome `launch-failed` or `cancelled`), or
+  from one whose evidence was withheld as malformed, outcome and all: the host records
+  its own failed scope exchange as a launch denial, and carrying it would stop every
+  later default run from launching anyone. Carried hints that no longer make a valid
+  request (a denial reason at the size limit plus the `Previous run — ` prefix) are
+  dropped, so a previous run can never make the next preflight fail.
 
 ## Preflight: deciding reuse
 
@@ -100,15 +128,26 @@ the refusal as each reviewer's reason. None of them is an error.
    previous `run_id` (the state after a PASS) nor the ledger's `closing_run_id` (the
    state after a non-PASS finish, whose terminal revoke always records a new id) →
    superseded. A later gate run started on that head, from any branch, is what this
-   catches.
-8. Current checkout has tracked changes (`git status --porcelain --untracked-files=no`
-   is non-empty) → `uncommitted changes`. Untracked files are out of scope.
+   catches. After the live checks pass, the preflight records give the same answer for
+   both commits: the previous head's record must still hold the previous `run_id`, and
+   when the head moved the current head must have none. Anything else, a sibling
+   branch's run on either commit included, is `previous run superseded`. Finish requires
+   that the current head's record holds this run's id, and, when the head moved, that
+   the previous head's still holds the previous `run_id`.
+8. Current checkout has tracked changes (`git status --porcelain --untracked-files=no
+   --ignore-submodules=none` is non-empty, or an entry flagged assume-unchanged or
+   skip-worktree is present in the worktree, which git status does not show) →
+   `uncommitted changes`. A Git failure here counts as changes. Untracked files are out
+   of scope. A checkout that keeps an assume-unchanged entry therefore never reuses.
 9. Previous head is not an ancestor of the current head → `history rewritten`.
-   `merge-base(base, previous head) != merge-base(base, head)` → `base merged into the branch`.
+   `merge-base(base, previous head) != merge-base(base, head)`, or no merge base found for
+   the previous head → `base merged into the branch`. Two failed lookups never compare equal.
 10. `finished_at` is in the future, or more than 24 hours old (`REUSE_TTL_SECONDS = 86400`)
     → stale.
-11. Delta computed with `git diff --raw -z --no-renames --no-ext-diff
-    --ignore-submodules=none <previous head> <head>`. A rename becomes a delete and an
+11. Delta computed with `git -c diff.relative=false diff --raw -z --no-renames
+    --no-ext-diff --ignore-submodules=none <previous head> <head>`, so a run from a
+    subdirectory under `diff.relative` still sees every path. A delta Git cannot produce
+    → `uncertainty cannot be bounded: the delta could not be read`. A rename becomes a delete and an
     add, so both paths are classified. Any `unknown` path → `uncertainty cannot be
     bounded: <path>`.
 
@@ -119,7 +158,7 @@ the refusal as each reviewer's reason. None of them is an error.
   other than `clean` refuses reuse.
 - Per required reviewer, in this order; the first match decides `run`:
   1. not required by the previous plan → `newly required`
-  2. its coverage IDs differ → `coverage changed`
+  2. its coverage IDs differ as a set → `coverage changed` (order is not coverage)
   3. its rubric sha256 differs → `rubric changed`
   4. capability **states** for its IDs plus `launch` and `read` differ → `capabilities changed`
   5. the previous row is not `complete_pass` → `previous result: <state, verdict or incomplete>`
@@ -146,7 +185,7 @@ used only to **widen** impact, never to narrow it.
 | `ci-workflow` | `.github/workflows/<name>.yml` or `.yaml` (a direct child), `.gitlab-ci.yml`, `.circleci/config.yml` | seo, accessibility |
 | `codeowners` | `CODEOWNERS`, `.github/CODEOWNERS`, `docs/CODEOWNERS` | every reviewer except compliance, security, targeted, maintainability, privacy |
 | `test` | a directory segment `test`, `tests`, `__tests__`, `spec` or `specs`; **and** a test-shaped basename (`test_*`, `test-*`, or `.test.`, `_test.`, `-test.`, `.spec.`, `_spec.`, `-spec.` before the extension); **and** no served-directory segment (`public static www site _site dist build out app pages routes views templates layouts content docs assets`); **and** not a markup extension (`.html .htm .xhtml .shtml .md .mdx .markdown .svg`) | seo, accessibility |
-| `root-doc` | at the repo root only, a basename (case-insensitive, extension `""`, `.md`, `.markdown`, `.txt` or `.rst`) of `README`, `CHANGELOG`, `CONTRIBUTING`, `CODE_OF_CONDUCT`, `SECURITY`, `SUPPORT`, `TODOS`, `DECISIONS` or `HISTORY` | ai-output, data-migration, performance, supply-chain, testing |
+| `root-doc` | at the repo root only, a basename (case-insensitive, extension `""`, `.md`, `.markdown`, `.txt` or `.rst`) of `README`, `CHANGELOG`, `CONTRIBUTING`, `CODE_OF_CONDUCT`, `SECURITY`, `SUPPORT`, `TODOS`, `DECISIONS` or `HISTORY` | ai-output, data-migration, performance, supply-chain |
 | `unknown` | anything else, **any** path whose old or new mode is `120000` (symlink) or `160000` (submodule), and `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `LICENSE*`, `NOTICE*`, `COPYING*` | none: full rerun |
 
 Why each exclusion holds:
@@ -160,10 +199,11 @@ Why each exclusion holds:
 - **A test-shaped file in a test directory outside every served directory** is not a
   page. It can still make paid calls, hold credential or PII fixtures, or weaken an
   enforcement test, so everything else reruns.
-- **A root documentation file** cannot add a dependency, a migration, an LLM call, a
-  performance cost or a test. It can be served (GitHub Pages renders a root README),
-  hold a credential or personal data, document a requirement (compliance) or drift from
-  an API (api-contract), so those rerun.
+- **A root documentation file** cannot add a dependency, a migration, an LLM call or a
+  performance cost. It can be served (GitHub Pages renders a root README), hold a
+  credential or personal data, document a requirement (compliance), drift from an API
+  (api-contract) or break a test that asserts its text (testing; this repository's own
+  suite asserts README content), so those rerun.
 
 **Non-goals, stated so they are not read as coverage:**
 
@@ -181,6 +221,15 @@ Why each exclusion holds:
 - **Cannot see:** framework routing outside the served-directory list (a custom static
   root that serves a test directory). The markup-extension and served-directory rules
   narrow it; they do not close it.
+- **Cannot see:** a run on the same commit by an engine older than 0.43.0, which writes
+  no preflight record. A changed engine already refuses reuse of its own reports; it is
+  the other client's older plugin, run against the same repository, that this misses.
+- **Cannot see:** a newer run on *another* commit of the same branch that starts and
+  finishes between an earlier run's ledger check and its save. The re-check reads the
+  run file of the earlier run's own commit only, so the earlier run's entry stands and
+  the newer run's result is lost. It needs the branch's checkout to move while the
+  earlier run reviews, which that run's workspace check reports unless the checkout was
+  moved back before it ran.
 
 ## Plan shape
 
@@ -238,10 +287,14 @@ does. Reports with neither flag carry no `reusable` and stay byte-identical.
   decision and none for any other reviewer. Origin fields must equal
   `plan.reuse.inputs.previous`. The row gains `reused: origin`. Rows that were not
   reused carry no `reused` key, so 0.42.x reports still recompute byte-identically.
-  `complete_pass` is computed by the same rule as for any other row.
+  `complete_pass` is computed by the same rule as for any other row, plus one: a
+  reviewer the plan reuses passes only through its verified reused result. A client's
+  own reply for it is accounted and shown, but it is never a complete pass, so it never
+  becomes reusable for the next run.
 - **Independent verification at finish, before inserting anything.** Preflight copied
   the previous report's bytes to `<RUN_DIR>/previous.json`. Finish then checks:
-  - the branch ledger still holds this run's exact `started` entry;
+  - the branch ledger still holds this run's exact `started` entry, byte for byte
+    against `<RUN_DIR>/ledger.json`;
   - the copy still hashes to `previous.report_sha256` and to the `superseded` entry's
     digest;
   - every live check above passes again, with the age measured at finish time;
@@ -263,7 +316,11 @@ does. Reports with neither flag carry no `reusable` and stay byte-identical.
   `Launch N of M required reviewers; reuse K.`
 - **The report** shows a reused row as `returned, reused from run <id> at <head>,
   reviewed <UTC>, agent <id>`. It keeps that row's verbatim findings and limitations and
-  adds the same launch-count line.
+  closes with `Launched X of M required reviewers; reused K.`: X counts each reviewer
+  once, by its reply or its receipt, which a denial or a cancel can leave below the
+  plan's N. A malformed envelope withholds the evidence and with it the receipts, so the
+  line then reads `Launched at least X`. A ledger problem at finish is printed on stderr and never added to the
+  report, so a run without reuse flags keeps 0.42.1's report bytes.
 
 ## Hold points
 

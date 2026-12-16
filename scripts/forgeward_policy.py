@@ -38,6 +38,31 @@ CREDENTIAL = re.compile(
 EMAIL = re.compile(r"\b[A-Z0-9_.%+-]{1,64}@"
                    r"((?:[A-Z0-9-]{1,63}\.)+[A-Z]{2,63})\b", re.I)
 
+# Incremental reruns: docs/incremental-reruns-design.md carries the table these
+# constants implement and why each exclusion holds.
+REUSE_TTL_SECONDS = 86400
+FRESH = "fresh run requested"
+REVIEWERS = ("compliance", "security", "maintainability", "testing") + CONDITIONAL
+# Each impact class names the reviewers a path of that class cannot affect.
+CI_WORKFLOW = frozenset({"accessibility", "seo"})
+CODEOWNERS = frozenset(REVIEWERS) - {"compliance", "security", "targeted", "maintainability", "privacy"}
+TEST = frozenset({"accessibility", "seo"})
+ROOT_DOC = frozenset({"ai-output", "data-migration", "performance", "supply-chain"})
+UNKNOWN = frozenset()
+IMPACT = {"ci-workflow": CI_WORKFLOW, "codeowners": CODEOWNERS, "test": TEST,
+          "root-doc": ROOT_DOC, "unknown": UNKNOWN}
+TEST_DIRS = ("test", "tests", "__tests__", "spec", "specs")
+TEST_NAME = re.compile(r"test[_-].+|.+[._-](?:test|spec)\.[^.]+")
+SERVED_DIRS = ("public", "static", "www", "site", "_site", "dist", "build", "out", "app", "pages",
+               "routes", "views", "templates", "layouts", "content", "docs", "assets")
+MARKUP = (".html", ".htm", ".xhtml", ".shtml", ".md", ".mdx", ".markdown", ".svg")
+ROOT_DOCS = ("README", "CHANGELOG", "CONTRIBUTING", "CODE_OF_CONDUCT", "SECURITY", "SUPPORT",
+             "TODOS", "DECISIONS", "HISTORY")
+ROOT_DOC_EXTENSIONS = ("", ".md", ".markdown", ".txt", ".rst")
+UNKNOWN_NAMES = ("CLAUDE.MD", "AGENTS.MD", "GEMINI.MD")
+UNKNOWN_PREFIXES = ("LICENSE", "NOTICE", "COPYING")
+MODE = re.compile(r"[0-7]{6}")
+
 
 def bounded_text(value):
     return (isinstance(value, str) and len(value) <= MAX_TEXT_BYTES and
@@ -183,7 +208,153 @@ def requirements(request, profile):
     return required
 
 
-def make_plan(scope, request, rubrics):
+def impact(path, old_mode, new_mode):
+    """Classify one changed path. Only a location a tool defines narrows impact."""
+    if {old_mode, new_mode} & {"120000", "160000"}:
+        return "unknown"
+    parts = path.split("/")
+    name = parts[-1]
+    folders = parts[:-1]
+    # Extensions and case only ever widen impact here, never narrow it.
+    if name.upper() in UNKNOWN_NAMES or name.upper().startswith(UNKNOWN_PREFIXES):
+        return "unknown"
+    if (len(parts) == 3 and parts[:2] == [".github", "workflows"] and
+            re.fullmatch(r".+\.ya?ml", name)) or path in (".gitlab-ci.yml", ".circleci/config.yml"):
+        return "ci-workflow"
+    if path in ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"):
+        return "codeowners"
+    if len(parts) == 1:
+        stem, dot, extension = name.rpartition(".")
+        stem, extension = (stem, dot + extension) if dot else (extension, "")
+        if stem.upper() in ROOT_DOCS and extension.lower() in ROOT_DOC_EXTENSIONS:
+            return "root-doc"
+    if (set(folders) & set(TEST_DIRS) and TEST_NAME.fullmatch(name) and
+            not {folder.lower() for folder in folders} & set(SERVED_DIRS) and
+            not name.lower().endswith(MARKUP)):
+        return "test"
+    return "unknown"
+
+
+def check_previous(previous):
+    fields(previous, "report_sha256 plan_id run_id head base base_ref repository profile "
+           "requested engine finished_at workspace rows", "previous run")
+    for key in ("report_sha256", "plan_id", "engine"):
+        require(SHA256.fullmatch(string(previous[key], key)), "invalid previous " + key)
+    for key in ("run_id", "head", "base"):
+        require(OID.fullmatch(string(previous[key], key)), "invalid previous " + key)
+    for key in ("base_ref", "repository", "profile"):
+        string(previous[key], "previous " + key)
+    requested = previous["requested"]
+    fields(requested, "runtime model effort isolation", "previous launch settings")
+    for key, value in requested.items():
+        require(value is None or isinstance(value, str), "invalid previous launch settings")
+    require(type(previous["finished_at"]) is int and 0 <= previous["finished_at"] < 2 ** 32,
+            "invalid previous finish time")
+    require(previous["workspace"] in ("clean", "changed", "unchecked"), "invalid previous workspace")
+    require(isinstance(previous["rows"], dict), "invalid previous rows")
+    for name, row in previous["rows"].items():
+        string(name, "previous reviewer")
+        fields(row, "complete_pass reused state verdict checks rubric capabilities", "previous row")
+        require(type(row["complete_pass"]) is bool and type(row["reused"]) is bool,
+                "invalid previous row")
+        string(row["state"], "previous state")
+        require(row["verdict"] is None or isinstance(row["verdict"], str), "invalid previous verdict")
+        strings(row["checks"], "previous coverage")
+        require(SHA256.fullmatch(string(row["rubric"], "previous rubric")), "invalid previous rubric")
+        states = row["capabilities"]
+        require(isinstance(states, dict) and all(
+            isinstance(k, str) and v in ("available", "unknown", "unavailable") for k, v in states.items()),
+            "invalid previous capabilities")
+
+
+def check_reuse(inputs):
+    fields(inputs, "mode refusal engine previous delta", "reuse inputs")
+    require(inputs["mode"] in ("fresh", "last", "path"), "invalid reuse mode")
+    refusal = inputs["refusal"]
+    if refusal is not None:
+        string(refusal, "reuse refusal")
+    require((inputs["mode"] == "fresh") == (refusal == FRESH), "invalid reuse refusal")
+    require(SHA256.fullmatch(string(inputs["engine"], "engine digest")), "invalid engine digest")
+    if inputs["previous"] is not None:
+        check_previous(inputs["previous"])
+    delta = sequence(inputs["delta"], "reuse delta")
+    require(not delta or inputs["previous"] is not None, "delta without a previous run")
+    for entry in delta:
+        fields(entry, "status old_mode new_mode path class", "delta entry")
+        require(isinstance(entry["status"], str) and re.fullmatch(r"[A-Z][0-9]*", entry["status"]),
+                "invalid delta status")
+        require(all(isinstance(entry[k], str) and MODE.fullmatch(entry[k])
+                    for k in ("old_mode", "new_mode")), "invalid delta mode")
+        string(entry["path"], "delta path")
+        require(entry["class"] == impact(entry["path"], entry["old_mode"], entry["new_mode"]),
+                "delta class disagrees with the classifier")
+    # An unclassifiable path is a live refusal. A plan that skipped it is not self-consistent.
+    require(refusal is not None or inputs["previous"] is not None, "reuse without a previous run")
+    require(refusal is not None or all(e["class"] != "unknown" for e in delta),
+            "unknown delta path without a refusal")
+
+
+def plan_refusal(plan, inputs):
+    previous = inputs["previous"]
+    for key, label in (("repository", "repository"), ("base_ref", "base ref"), ("base", "base"),
+                       ("profile", "profile")):
+        if previous[key] != plan[key]:
+            return label + " changed"
+    if previous["requested"] != dict(plan["requested"], runtime=plan["request"]["runtime"]):
+        return "launch settings changed"
+    if previous["engine"] != inputs["engine"]:
+        return "engine changed"
+    if previous["workspace"] != "clean":
+        return "previous workspace " + previous["workspace"]
+    return None
+
+
+def reuse_decisions(plan, inputs):
+    """Derive each required reviewer's run or reuse decision from recorded inputs."""
+    required = plan["required"]
+    refusal = inputs["refusal"] or plan_refusal(plan, inputs)
+    if refusal:
+        return {name: dict(action="run", reason=refusal) for name in required}
+    rows = inputs["previous"]["rows"]
+    delta = inputs["delta"]
+    decisions = {}
+    for name, checks in required.items():
+        row = rows.get(name)
+        states = {key: plan["capabilities"][key]["state"] for key in checks + ["launch", "read"]}
+        hit = next((e for e in delta if name not in IMPACT[e["class"]]), None)
+        if row is None:
+            reason = "newly required"
+        elif sorted(row["checks"]) != sorted(checks):
+            reason = "coverage changed"
+        elif row["rubric"] != plan["rubrics"][name]:
+            reason = "rubric changed"
+        elif row["capabilities"] != states:
+            reason = "capabilities changed"
+        elif not row["complete_pass"]:
+            result = (row["state"] if row["state"] != "returned" else
+                      row["verdict"] if row["verdict"] not in (None, "PASS") else "incomplete")
+            reason = "previous result: " + result
+        elif row["reused"]:
+            reason = "previous result was reused; reuse is one hop"
+        elif hit:
+            reason = "affected by {}: {}".format(hit["class"], hit["path"])
+        else:
+            classes = sorted({e["class"] for e in delta})
+            decisions[name] = dict(action="reuse", reason="unaffected by " + ", ".join(classes)
+                                   if classes else "no changes since the previous review")
+            continue
+        decisions[name] = dict(action="run", reason=reason)
+    return decisions
+
+
+def reused_names(plan):
+    reuse = plan.get("reuse")
+    if not reuse:
+        return set()
+    return {name for name, d in reuse["decisions"].items() if d["action"] == "reuse"}
+
+
+def make_plan(scope, request, rubrics, reuse_inputs=None):
     check_scope(scope)
     fields(request, "runtime model selection code tests skip targeted capabilities", "request")
     runtime = request["runtime"]
@@ -220,15 +391,22 @@ def make_plan(scope, request, rubrics):
         capabilities["launch"] = dict(state="unavailable", reason=request["selection"])
     states = [v["state"] for v in capabilities.values()]
     achievable = "no" if "unavailable" in states else "unknown" if "unknown" in states else "yes"
-    return dict(scope, schema=SCHEMA, policy=POLICY, request=request, requested=requested,
+    plan = dict(scope, schema=SCHEMA, policy=POLICY, request=request, requested=requested,
                 required=required, rubrics=versions, capabilities=capabilities, achievable=achievable)
+    if reuse_inputs is not None:
+        # A plan without reuse inputs stays byte-identical to a 0.42 plan.
+        check_reuse(reuse_inputs)
+        plan["reuse"] = dict(inputs=reuse_inputs, decisions=reuse_decisions(plan, reuse_inputs))
+    return plan
 
 
 def validate_plan(plan, rubrics):
     require(isinstance(plan, dict) and plan.get("policy") == POLICY, "incompatible policy")
     require(isinstance(plan.get("request"), dict), "missing request")
     scope = {k: plan.get(k) for k in "repository base_ref base head run_id profile snapshot".split()}
-    expected = make_plan(scope, plan["request"], rubrics)
+    reuse = plan.get("reuse")
+    inputs = reuse.get("inputs") if isinstance(reuse, dict) else None
+    expected = make_plan(scope, plan["request"], rubrics, inputs)
     require(digest(expected) == digest(plan), "incompatible plan or rubric version")
     return expected
 
@@ -358,6 +536,46 @@ def account(row, receipt, review, plan, plan_id):
     return None if malformed else retained
 
 
+def reaccount(plan, plan_id, entry):
+    """Account one stored reusable result again, alone, against the plan it was written for."""
+    fields(entry, "reviewer receipt review", "reusable result")
+    name = entry["reviewer"]
+    require(isinstance(name, str) and name in plan["required"], "unexpected reusable reviewer")
+    review = entry["review"]
+    require(isinstance(review, dict) and review.get("reviewer") == name, "invalid reusable result")
+    row = dict(reviewer=name, agent_id=None, state="missing", completed=[],
+               limitations=[], findings=[], reasons=[], verdict=None)
+    retained = account(row, entry["receipt"], review, plan, plan_id)
+    require(retained is not None and retained == review["output"], "reusable result is not a retained reply")
+    checks = plan["required"][name]
+    denied = {k for k, v in plan["capabilities"].items() if v["state"] == "unavailable"}
+    row["complete_pass"] = (
+        row["state"] == "returned" and row["verdict"] == "PASS" and not row["reasons"] and
+        set(row["completed"]) == set(checks) and not denied.intersection(checks + ["read", "launch"]))
+    require(row["complete_pass"], "reusable result is not a complete pass")
+    return row
+
+
+def check_reusable(plan, plan_id, reusable, reviewers):
+    """Each reusable entry re-accounts to exactly its saved row, one per unreused complete pass."""
+    sequence(reusable, "reusable results")
+    sequence(reviewers, "reviewer rows")
+    require(all(isinstance(row, dict) for row in reviewers), "invalid reviewer rows")
+    passes = {}
+    for row in reviewers:
+        if row.get("complete_pass") is True and "reused" not in row:
+            require(row.get("reviewer") not in passes, "duplicate complete pass")
+            passes[row.get("reviewer")] = row
+    names = [entry.get("reviewer") if isinstance(entry, dict) else None for entry in reusable]
+    require(len(set(names)) == len(names) and set(names) == set(passes),
+            "reusable results disagree with the complete passes")
+    agents = Counter(row.get("agent_id") for row in reviewers)
+    for entry in reusable:
+        row = reaccount(plan, plan_id, entry)
+        require(passes[row["reviewer"]] == row and agents[row["agent_id"]] == 1,
+                "reusable result disagrees with its row")
+
+
 def evaluate(plan, evidence, workspace="unchecked"):
     """Evaluate validated plan inputs. Only the local finalizer can authorize."""
     validate_plan(plan, plan["rubrics"])
@@ -370,6 +588,8 @@ def evaluate(plan, evidence, workspace="unchecked"):
                    for k, v in sorted(plan["capabilities"].items()) if v["state"] == "unavailable"]
     reviews = {}
     receipts = {}
+    reused = {}
+    reusable = reused_names(plan)
     outcome = None
     malformed = False
     # Reject foreign envelopes as a whole. Once identity is established,
@@ -381,7 +601,9 @@ def evaluate(plan, evidence, workspace="unchecked"):
         malformed = True
         reasons.append("wrong plan_id for this run, policy or scope")
     else:
-        if set(evidence) != set("schema plan_id outcome reason receipts reviews".split()):
+        envelope = set("schema plan_id outcome reason receipts reviews".split())
+        # Only the local finalizer inserts "reused", and only when the plan reuses a result.
+        if not envelope <= set(evidence) <= envelope | ({"reused"} if reusable else set()):
             malformed = True
             reasons.append("invalid evidence fields")
         outcome = evidence.get("outcome")
@@ -405,6 +627,9 @@ def evaluate(plan, evidence, workspace="unchecked"):
             if not set(receipts) <= set(plan["required"]):
                 malformed = True
                 reasons.append("unexpected receipt")
+            if set(receipts) & reusable:
+                malformed = True
+                reasons.append("launch receipt for a reused reviewer")
         else:
             malformed = True
             reasons.append("invalid launch receipts")
@@ -423,7 +648,34 @@ def evaluate(plan, evidence, workspace="unchecked"):
                 malformed = True
                 reasons.append("unexpected reviewer")
             else:
+                if name in reusable:
+                    # Still accounted below, so its findings stay visible.
+                    malformed = True
+                    reasons.append("client evidence for reused reviewer " + name)
                 reviews.setdefault(name, []).append(review)
+        if reusable and "reused" in evidence:
+            prior = plan["reuse"]["inputs"]["previous"]
+            origin = dict(report_sha256=prior["report_sha256"], plan_id=prior["plan_id"],
+                          run_id=prior["run_id"], head=prior["head"], reviewed_at=prior["finished_at"])
+            items = evidence["reused"]
+            if not isinstance(items, list):
+                malformed = True
+                reasons.append("invalid reused evidence")
+                items = []
+            for item in items:
+                if not (isinstance(item, dict) and set(item) == {"origin", "receipt", "review"} and
+                        isinstance(item["review"], dict) and isinstance(item["review"].get("reviewer"), str)):
+                    malformed = True
+                    reasons.append("malformed reused evidence")
+                elif item["review"]["reviewer"] not in reusable:
+                    malformed = True
+                    reasons.append("unexpected reused reviewer")
+                elif not (isinstance(item["origin"], dict) and item["origin"] == origin and
+                          type(item["origin"]["reviewed_at"]) is int):
+                    malformed = True
+                    reasons.append("reused origin differs from the plan")
+                else:
+                    reused.setdefault(item["review"]["reviewer"], []).append(item)
         for name in sorted((set(receipts) & set(plan["required"])) - set(reviews)):
             receipt_reasons = []
             try:
@@ -439,8 +691,13 @@ def evaluate(plan, evidence, workspace="unchecked"):
     agents = set()
     blockers = []
     outputs = {}
+    sources = {}
     for name in sorted(plan["required"]):
-        entries = reviews.get(name, [])
+        # A reused review is accounted against the plan it was written for, never this one.
+        entries = sources[name] = (
+            [(receipts.get(name), entry, plan_id, None) for entry in reviews.get(name, [])] +
+            [(item["receipt"], item["review"], item["origin"]["plan_id"], item["origin"])
+             for item in reused.get(name, [])])
         if len(entries) > 1:
             malformed = True
             reasons.append("duplicate reviewer " + name)
@@ -452,10 +709,16 @@ def evaluate(plan, evidence, workspace="unchecked"):
             if entry is None:
                 row["reasons"].append("missing reviewer evidence")
             else:
+                receipt, review, bound, origin = entry
+                if origin is not None:
+                    row["reused"] = origin
                 try:
-                    require(name not in receipts or receipts[name] is not None, "invalid launch receipt")
-                    outputs[name] = account(row, receipts.get(name), entry, plan, plan_id)
-                    malformed |= outputs[name] is None
+                    require(receipt is not None if origin else
+                            name not in receipts or receipts[name] is not None, "invalid launch receipt")
+                    retained = account(row, receipt, review, plan, bound)
+                    if origin is None:
+                        outputs[name] = retained
+                    malformed |= retained is None
                 except ValueError as exc:
                     malformed = True
                     row["reasons"].append(str(exc))
@@ -477,9 +740,11 @@ def evaluate(plan, evidence, workspace="unchecked"):
         checks = plan["required"][name]
         row["complete_pass"] = (
             row["state"] == "returned" and row["verdict"] == "PASS" and
-            len(reviews.get(name, [])) == 1 and counts[row["agent_id"]] == 1 and
+            len(sources[name]) == 1 and counts[row["agent_id"]] == 1 and
             not row["reasons"] and set(row["completed"]) == set(checks) and
-            not denied.intersection(checks + ["read", "launch"])
+            not denied.intersection(checks + ["read", "launch"]) and
+            # A reviewer the plan reuses passes only through its verified reused result.
+            (name not in reusable or "reused" in row)
         )
     if errors:
         decision = "ERROR"
@@ -494,8 +759,17 @@ def evaluate(plan, evidence, workspace="unchecked"):
     else:
         decision = "PASS"
         reasons.append("All required reviewers passed with complete coverage")
-    evidence = None if malformed else dict(evidence, reviews=[
-        dict(item, output=outputs[item["reviewer"]]) for item in evidence["reviews"]])
-    return dict(schema=SCHEMA, plan=plan, plan_id=plan_id, workspace=workspace,
-                evidence=evidence, decision=decision, evidence_decision=decision, reviewers=rows,
-                reasons=errors + blockers + unavailable + reasons, authorized=False, marker=None)
+    result = dict(schema=SCHEMA, plan=plan, plan_id=plan_id, workspace=workspace,
+                  evidence=None if malformed else dict(evidence, reviews=[
+                      dict(item, output=outputs[item["reviewer"]]) for item in evidence["reviews"]]),
+                  decision=decision, evidence_decision=decision, reviewers=rows,
+                  reasons=errors + blockers + unavailable + reasons, authorized=False, marker=None)
+    if plan.get("reuse") is not None:
+        # The only reuse source. Kept even when one malformed reply nulls the evidence,
+        # and holds only retained complete passes, so rejected text never reaches it.
+        result["reusable"] = [
+            dict(reviewer=row["reviewer"], receipt=receipts[row["reviewer"]],
+                 review=dict(reviews[row["reviewer"]][0], output=outputs[row["reviewer"]]))
+            for row in rows
+            if row["complete_pass"] and "reused" not in row and outputs.get(row["reviewer"]) is not None]
+    return result

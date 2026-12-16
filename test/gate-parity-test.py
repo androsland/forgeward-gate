@@ -69,9 +69,11 @@ def returned_output(plan, reviewer, verdict="PASS", **updates):
 
 
 def all_pass(plan):
+    # A client launches only the reviewers the plan runs; the engine inserts reused results.
+    reused = policy.reused_names(plan)
     receipts = {}
     reviews = []
-    for reviewer in sorted(plan["required"]):
+    for reviewer in sorted(set(plan["required"]) - reused):
         agent_id = "agent-" + reviewer
         receipts[reviewer] = dict(agent_id=agent_id, model=None, effort=None)
         reviews.append(dict(
@@ -585,14 +587,15 @@ class GateParityTest(unittest.TestCase):
                         mock.patch.object(gate, "load_plan", return_value=plan), \
                         mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
                         mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
-                        mock.patch.object(gate, "helper", side_effect=[0, 0]) as helper, \
+                        mock.patch.object(gate, "helper", side_effect=[0]) as helper, \
+                        mock.patch.object(gate, "helper_output", side_effect=[(0, b"")]) as revoke, \
                         mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist, \
                         mock.patch.object(gate, "emit"):
                     self.assertEqual(gate.finish(args, None if from_stdin else over_limit), 1)
                 self.assertEqual(helper.call_args_list, [
                     mock.call("workspace-guard", "check", (args.directory / "snapshot").as_posix()),
-                    mock.call("write-marker", "--revoke", args.head),
                 ])
+                self.assertEqual(revoke.call_args_list, [mock.call("write-marker", "--revoke", args.head)])
                 report = persist.call_args[0][1]
                 self.assertIn("input exceeds 1 MiB", report["reasons"])
                 self.assertIsNone(report["evidence"])
@@ -628,14 +631,15 @@ class GateParityTest(unittest.TestCase):
                         mock.patch.object(gate, "load_plan", return_value=plan), \
                         mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
                         mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
-                        mock.patch.object(gate, "helper", side_effect=[guard_status, 0]) as helper, \
+                        mock.patch.object(gate, "helper", side_effect=[guard_status]) as helper, \
+                        mock.patch.object(gate, "helper_output", side_effect=[(0, b"")]) as revoke, \
                         mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist, \
                         mock.patch.object(gate, "emit"):
                     self.assertEqual(gate.finish(args), 1)
                 self.assertEqual(helper.call_args_list, [
                     mock.call("workspace-guard", "check", (args.directory / "snapshot").as_posix()),
-                    mock.call("write-marker", "--revoke", args.head),
                 ])
+                self.assertEqual(revoke.call_args_list, [mock.call("write-marker", "--revoke", args.head)])
                 report = persist.call_args[0][1]
                 self.assertIn(diagnostic, report["reasons"])
                 self.assertNotIn(detail, json.dumps(report))
@@ -653,7 +657,8 @@ class GateParityTest(unittest.TestCase):
         with mock.patch.object(gate, "load_plan", return_value=plan), \
                 mock.patch.object(gate, "worktree", return_value=plan["repository"]), \
                 mock.patch.object(gate, "snapshot", return_value=plan["snapshot"]), \
-                mock.patch.object(gate, "helper", side_effect=[0, OSError()]) as helper, \
+                mock.patch.object(gate, "helper", side_effect=[0]), \
+                mock.patch.object(gate, "helper_output", side_effect=OSError()) as helper, \
                 mock.patch.object(gate, "persist", return_value=("report", "digest")) as persist, \
                 mock.patch.object(gate, "emit"), mock.patch.object(gate.sys, "stderr") as stderr:
             self.assertEqual(gate.finish(args, raw), 1)
