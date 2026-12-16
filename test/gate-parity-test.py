@@ -1,6 +1,7 @@
 from argparse import Namespace
 import importlib.util
 import json
+import re
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -111,11 +112,14 @@ KNOWN_FALSE_POSITIVES = (
     ("The fixture user parent@test.local signs in", FOREIGN_EMAIL),
     ("apiKey: omitted from the request", CREDENTIAL_SHAPED),
     ("API-key: omitted from the request", CREDENTIAL_SHAPED),
+    ("**Secret: assessed, no finding.**", CREDENTIAL_SHAPED),
+    ("**Secret = assessed, no finding.**", CREDENTIAL_SHAPED),
 )
 # The same content, written the way the verdict-format instruction asks.
 SCREEN_SAFE = (
     "Classes: money (named), secret (found)",
     "secret class: not touched",
+    "**Secret class: assessed, no finding.**",
     "The CSRF token is missing on the form.",
     "Passwords are never logged.",
     "A fixture address in the test.local domain signs in.",
@@ -818,6 +822,57 @@ class GateParityTest(unittest.TestCase):
             with self.subTest(safe=text):
                 self.assertTrue(policy.safe_text(text))
                 self.assert_parity("PASS", evidence_for=prose)
+
+    # Pin, not a pre-fix control: green at 9a64f07. A targeted reply headed with a
+    # class label voided the whole review, and the label it is told to use does not.
+    def test_targeted_class_label_with_a_colon_voids_the_reply_and_the_class_word_does_not(self):
+        def headed(label):
+            def evidence_for(plan):
+                evidence = all_pass(plan)
+                item = review(evidence, "targeted")
+                item["output"] = "Classes: gate (named), secret (found)\n\n{}\n{}".format(
+                    label, item["output"])
+                return evidence
+            return evidence_for
+
+        label = "**Secret: assessed, no finding.**"
+        for result in self.assert_parity("INCOMPLETE", (), headed(label)):
+            self.assertIn("targeted — invalid output: {} on line 3".format(CREDENTIAL_SHAPED),
+                          result["reasons"])
+            for retained in decoded_strings(result):
+                self.assertNotIn(label, retained)
+        self.assert_parity("PASS", evidence_for=headed("**Secret class: assessed, no finding.**"))
+
+    # Pre-fix control: at 9a64f07 the rubric covered only a class ruled out and gave no
+    # bold example. The examples are read from the rubric, never copied, so an edit
+    # that makes one unsafe reddens here.
+    def test_targeted_rubric_class_label_examples_are_safe_and_cover_assessed_classes(self):
+        text = (ROOT / "agents/targeted-reviewer.md").read_text(encoding="utf-8")
+        section = text.split("\n## Output format\n", 1)[1].split("\n## ", 1)[0]
+        paragraph = next(block for block in section.split("\n\n")
+                         if block.startswith("Open with one line"))
+        prose = " ".join(paragraph.split())
+        for phrase in ("Never write a class name followed by a colon or an equals sign",
+                       "assessed", "ruled it out", "a heading", "a bold label", "a list label"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, prose)
+        # Every quoted span is screened, not only the class examples: a reviewer may
+        # echo any of them, the illustrative `secret:` included. Spans are read from the
+        # joined prose, so one the rubric wraps across lines is still screened.
+        spans = re.findall(r"`([^`]+)`", prose)
+        examples = [span for span in spans if "class" in span.lower()]
+        self.assertGreaterEqual(len(examples), 3)
+        self.assertTrue(any(span.startswith("**") and span.endswith("**") for span in examples))
+        for span in spans:
+            def opened(plan):
+                evidence = all_pass(plan)
+                item = review(evidence, "targeted")
+                item["output"] = span + "\n" + item["output"]
+                return evidence
+
+            with self.subTest(example=span):
+                self.assertTrue(policy.safe_text(span))
+                self.assert_parity("PASS", evidence_for=opened)
 
     def returned_row(self, state="returned"):
         return dict(reviewer="testing", state=state, completed=[], limitations=[],

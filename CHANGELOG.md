@@ -10,8 +10,12 @@
   never shown. The screen is exactly as strict as before.
 - Reviewers are told, as part of the verdict format, which harmless-looking
   phrasings void their whole reply (`password: never logged`) and how to
-  write them instead. The targeted reviewer states a class it rules out in
-  a sentence, never as `secret:`.
+  write them instead. The targeted reviewer is told never to write a class
+  name followed by a colon or an equals sign, whether it assessed the class
+  or ruled it out and whether the label is a heading, bold or a list item,
+  and to write `**Secret class: assessed, no finding.**` or a sentence
+  instead. A reply headed `**Secret: assessed, no finding.**` voided a
+  whole targeted review.
 - Blank lines between the `FORGEWARD` line and the verdict, or after the
   verdict, no longer cost a reviewer its credit. Any other line there still
   does, and the blank lines are never retained.

@@ -2182,6 +2182,18 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Housekeeping
 
+- **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`
+  then skips every later suite.** (targeted class-label fix, 2026-12-16) One `npm test`
+  run under WSL2 failed `standard direct ship guard` and `pre-fix extended-root
+  regression control`, each with the sole output
+  `<3>WSL (…) ERROR: UtilAcceptVsock:273: accept4 failed 110`: the Windows binary never
+  answered, so no assertion was reached. The unchanged tree passed all 40 on the next
+  run. Because `npm test` chains suites with `&&`, the flake also hid the result of every
+  suite after it, the parity suite included. Seen on one run, 2026-12-16; the output
+  points at the host's interop, not the hooks. Decide whether the suite should report an interop failure as
+  a skip with its own message rather than as a failed assertion, without letting a real
+  hook failure pass for one. **Priority:** P3
+
 - **`test/dual-client-test.sh` pins the release version as a literal, so every bump
   hand-edits an assertion whose stated property is agreement, not value.** (surfaced by
   the 0.27.0 re-land, 2026-09-04) The assertion collects `.version` from all four
