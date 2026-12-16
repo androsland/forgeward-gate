@@ -1,9 +1,17 @@
 # forgeward gate
 
-Forgeward reviews a diff before you publish it. Both gate profiles allow pushes
-to **any branch**, including the default branch. Each required reviewer must pass.
+Forgeward is a plugin for Claude Code and Codex that reviews a diff before you
+publish it. After [installing the plugin](#install), open your repository in
+either client and use your existing chat.
 
-| Gate command | Required reviews | Marker result |
+> Run Forgeward on this branch.
+
+The assistant runs the gate and its bundled helpers in that session. You can also
+invoke `/forgeward:gate` in Claude Code or `$gate` in Codex. Both gate profiles
+allow pushes to **any branch**, including the default branch. Each required
+reviewer must pass.
+
+| Claude Code command (use `$gate` with the same flags in Codex) | Required reviews | Marker result |
 |---|---|---|
 | `/forgeward:gate` or `/forgeward:gate --standard` | Compliance and every applicable reviewer except vulnerability discovery | `STANDARD_PASS` |
 | `/forgeward:gate --full` | All standard checks plus the existing vulnerability reviewer | `PASS` |
@@ -11,17 +19,81 @@ to **any branch**, including the default branch. Each required reviewer must pas
 **Standard leaves the vulnerability review outstanding.** Forgeward reminds you
 at the gate, on recognized ship, push and PR commands in the editor, and on every
 branch update authorized by a standard marker in the installed Git hook.
-Run `/forgeward:gate --full` as soon as possible. A full pass clears the warning
+Ask for a full Forgeward review as soon as possible. A full pass clears the warning
 for the reviewed changes. Unrelated commands stay quiet.
 
-Both profiles use the same per-branch marker. Starting review again withdraws
-the earlier result for that commit. If a full run fails or is incomplete, it
-leaves no new marker. There is no automatic fallback. The independent pre-push
-credential check and existing rules for tags and deletions still apply.
+### Permissions and authorization
 
-**Upgrading to 0.35.0** requires a fresh gate run. Update the plugin and
+The assistant handles the Git metadata writes that begin and finalize the gate.
+If the client requires approval and its policy permits asking, the assistant uses
+the client's normal prompt and limits the request to the exact gate operation.
+An explicit denial or a noninteractive session without the required access
+blocks the gate. If it stops before recording the initial revocation, an earlier
+marker may still authorize publication. Once the new run starts, it supersedes
+the earlier result for that commit. A failed or incomplete full run produces no
+new marker and cannot fall back to standard. The independent pre-push credential
+check and existing rules for tags and deletions still apply.
+
+### What happens before review
+
+Both clients run the same preflight and evidence evaluator. Preflight shows
+the frozen commits, profile, reviewers, required coverage and capability
+gaps **before launch**. A known mandatory gap stops dispatch by default.
+You can request partial review to get useful findings. No partial review
+can authorize publication. Unknown capabilities are disclosed and still
+require complete evidence.
+
+The gate prints a private run directory outside the checkout. Keep
+`report.txt` for the next developer and `report.json` for machine verification.
+They separate code blockers from missing measurements, execution errors and
+the local authorization result. For example, eight passing reviewers and
+two missing verdicts give **INCOMPLETE**, with no marker. If a necessary
+capability is known to be unavailable, the gate reports **UNAVAILABLE**
+before spending another review cycle. Give the next session the report
+path so preflight can carry the restriction forward. Resolve the specific
+gap first. The model name alone cannot establish that it has changed.
+
+See the [architecture assessment](docs/runtime-gate.md) and
+[evidence contract, examples and independent verification](docs/gate-evidence.md).
+The client still classifies the diff and relays actual receipts, findings
+and restrictions. The engine can validate their consistency but cannot
+observe a provider's private state or prove a reviewer did the work.
+
+### Live compatibility and supplemental verification
+
+Use the [conformance guide](docs/conformance.md) to compare real CLI
+behavior against preflight predictions in disposable documentation-only
+repositories. Each live run requires an explicit opt-in and may incur
+usage charges. The offline suite never invokes a provider. The matrix
+keeps client failures separate from measured verdicts.
+
+An authorized operator can opt into the
+[independent local host](docs/conformance.md#local-host) from a trusted shell.
+The host can exchange two JSON responses with a session you control.
+Neither helper starts a billable client session. Reviews in an existing
+session still count toward that account's usage.
+
+For an additional pre-publication check, `forgeward-gate.py assure`
+validates an independently approved report and the current checkout,
+run and marker. An approval may also require separately signed evidence
+from a named producer. Only that mode needs OpenSSH signature verification.
+The check issues no markers. Hooks, both tiers and CI ordering are unchanged.
+
+### Upgrading to 0.42.0
+
+Update the whole plugin, including scripts, docs and agent definitions,
+and reload it in the client. Both clients now need a trusted **Python 3.6+
+as `python3`** for gate runs. This is new for Claude Code. No pip packages
+are needed. Use Git Bash on Windows. Older verdict-only replies and
+in-flight reviews cannot be converted into evidence. Start a fresh run.
+Gate integrations should use preflight and finish. The existing six-argument
+writer is a trusted low-level helper and does no reviewer verification.
+
+There is no hook or marker format change from 0.35.x. Its fresh markers
+remain valid until normal invalidation. They have no v1 evidence report.
+When upgrading from before 0.35.0,
 [reinstall the pre-push hook](#turn-on-enforcement-one-command-per-repo) in
-each opted-in repo so the installed Git hook also shows the reminders.
+each opted-in repo and run a new gate for schema 6.
 The schema 6 marker stores the tier in `result`. Both tiers set `passed: true`,
 so integrations that require full coverage must check for `result: "PASS"`.
 
@@ -64,7 +136,7 @@ self-verification option when no independent facility is available.
 The isolation is deliberate: a Gate reviewer receives its complete authoritative rubric,
 the absolute repository and Forgeward roots, the exact base ref, the base and head commits
 the gate froze before scoping the diff, their `<BASE_SHA>...<HEAD_SHA>` range, the
-read-only and verdict instructions and, for `privacy-reviewer` and `targeted-reviewer`
+read-only instructions, plan ID, its own coverage IDs, evidence and verdict format and, for `privacy-reviewer` and `targeted-reviewer`
 only, their Step 1 classification (the site posture, and the classes)—nothing from the
 parent conversation. Every Codex launch explicitly sets the resolved model,
 `reasoning_effort: medium` and `fork_turns: none`, even when the parent uses the
@@ -86,9 +158,9 @@ This plugin has **four distinct parts**:
   starts on an internal Docker network, after one explicit confirmation. It never fires
   from the gate and never treats a local result as proof about production.
 
-The gate selects reviewers by profile and changed surface and **blocks the push until
-every fired reviewer returns `VERDICT: PASS`.** That refusal is the part most tooling leaves
-out: automation that reviews and then publishes regardless is not a gate.
+The gate selects reviewers by profile and changed surface. Earning a marker
+requires every fired reviewer’s own `VERDICT: PASS`, complete evidence and
+a clean workspace check.
 
 forgeward was built alongside gstack — which covers think → plan → build → review → test →
 ship, and whose `/ship` is fully automated and never refuses to publish — and it still
@@ -279,13 +351,15 @@ pentest:                                # ignored by the gate; read only by /for
 
 ## How it works
 
-- **Happy path:** run `/forgeward:gate`. It detects which surfaces the diff touches, fires
-  only the relevant reviewers (read-only — `Read, Grep, Glob, Bash`, no edits, and no
-  writes into the repo at all: scanners run through `scripts/forgeward-scan.sh`, which
-  keeps reports on stdout, and the gate diffs the working tree before/after to prove it), and on
-  all-PASS writes a pass marker — then hands off to gstack's `/ship` in one motion if `/ship`
-  is installed, or tells you to push and open the PR yourself if it is not. The marker is
-  written either way, so the push hook allows the push regardless.
+- Ask Forgeward to review the branch in your chat. After scoping and preflight,
+  the required reviewers work read-only. Scanner reports stay on stdout via
+  `scripts/forgeward-scan.sh`.
+  The workspace guard compares the recorded endpoints. The shared engine
+  validates evidence and writes a marker only after a complete PASS. A review
+  request ends with the result and local authorization status. Claude Code
+  can hand off to gstack's `/ship` when installed and you explicitly authorize
+  that workflow. A push-only request authorizes only the push. The hook still
+  checks freshness and independent publication requirements.
 - **Enforcement — client-specific fast feedback, and the real lock at `pre-push`:**
   1. Claude Code loads `hooks/hooks.json`. Its `UserPromptExpansion` matcher selects a typed
      ship command and blocks with exit 2 when neither tier is fresh. The matcher
@@ -423,9 +497,12 @@ must not be skippable.
 
 ## `/forgeward:ci-gate` — draft the CI, then enforce it
 
-The gate above enforces locally, before a push. `/forgeward:ci-gate` extends that into CI, so a
-red check blocks the merge for **everyone** — not just whoever ran the local gate. It replaces
-the old advisory `readiness` drafter: same evidence-based engine, now with teeth.
+The local hook checks the outgoing commit **before** hosted CI can see it.
+Get local authorization first. A required CI job can then block a merge
+independently. The drafted jobs run project checks. They do not run the
+reviewer batch, validate its marker or unlock a first push. An approved
+consumer can separately [verify trusted evidence offline](docs/gate-evidence.md#independent-evidence-and-ci).
+Neither CI success nor an imported report replaces a local marker.
 
 **Two phases, clearly separated:**
 
@@ -642,12 +719,18 @@ open with an explicit warning if neither JSON parser or its diff-hash helper is 
 
 ## Validation / what's tested
 
-**Automated suites — `npm test`.** All suites are framework-free and exercise the
-committed plugin scripts in `scripts/` and `ci/` against throwaway git
-repos: `gate-test.sh`, `pre-push-test.sh`, `version-check-test.sh`,
-`merged-prs-landed-test.sh`, `dual-client-test.sh`, `codex-reviewers-test.py`,
-`windows-hooks-test.sh`,
-`rules-test.sh`, `transcript-audit-test.sh`, and `pentest-test.sh`.
+**Automated suites — `npm test`.** The roster lives in `package.json`.
+`test/gate-parity-test.py` exercises both runtime configurations with the
+same synthetic findings, receipts, limitations and failures.
+`test/gate-report-test.py` checks the human reports.
+`test/gate-lifecycle-test.py` drives preflight, finalization, the real
+workspace guard, marker writer and pre-push checks in disposable Git
+repositories. The fixture and conformance tests exercise the offline
+runner and matrix. The assurance suite uses disposable signatures when
+`ssh-keygen` is installed and skips that case when absent. These tests
+make no model calls. They establish policy
+parity given the same scope and evidence, not identical live findings.
+
 The Windows suite stages the scripts unchanged under a Windows temp path containing spaces,
 parentheses, and a literal percent sign. It invokes the committed `commandWindows` strings through
 Codex 0.153.4's outer `COMSPEC /C` raw-command boundary, exercises normal and extended drive and

@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.42.0 — Unreleased
+
+- Run Forgeward in your existing Claude Code or Codex chat. The plugin
+  runs its helpers and can use the client's normal approval prompt for
+  specific gate operations when policy permits. Publishing requires an
+  explicit request, and a Claude Code handoff to gstack's `/ship` requires
+  authorization for that workflow.
+- Added an opt-in, operator-run [local host](docs/conformance.md#local-host).
+  The host manages the run, snapshot, verification and marker. The operator
+  relays scope and evidence from an authorized session.
+- Added an opt-in `--host` calibration mode with separate history. Neither
+  helper starts paid sessions or saves raw client transcripts.
+  Interrupted final reporting withdraws the marker on handled failures.
+- Install the entire plugin for direct gate usage or the optional host.
+  The ship-blocking diagnostics now point to the in-chat gate. Required
+  coverage, hook enforcement and marker schema are unchanged.
+
+## 0.41.0 — Unreleased
+
+- Added an opt-in, remote-free live CLI conformance runner with a versioned
+  historical matrix. A CLI exit code alone never verifies a gate result.
+- Added read-only pre-publication assurance with independently pinned
+  approvals, local marker observation and optional signed, time-limited
+  evidence. The signed mode needs OpenSSH with SSH signature verification.
+  Existing local gate and pre-push requirements are unchanged.
+- See [live testing and supplemental verification](docs/conformance.md).
+  The release groups the unreleased 0.38.0 engine with these additions.
+
+## 0.38.0 — Unreleased
+
+### Added
+
+- Shared preflight, versioned review evidence, deterministic decisions and
+  human and JSON reports for Claude Code and Codex. Known mandatory gaps
+  are disclosed before launch and can carry into a continuation.
+- Read-only assessment of independent evidence and historical verification
+  with trusted digests. Synthetic parity and Git lifecycle regression tests.
+
+### Upgrading
+
+- Update the entire plugin and start a fresh review for v1 evidence. Claude
+  gate runs now require Python 3.6+ as `python3`, already required by Codex.
+  A verdict line alone cannot complete a review. See
+  [migration instructions](README.md#upgrading-to-0420).
+- Schema 6, both marker tiers, installed hooks and pre-push timing remain
+  unchanged. A missing measurement still blocks publication. It no longer
+  appears as a code failure without an actual Critical or High finding.
+
 ## 0.35.1 — Unreleased
 
 ### Changed

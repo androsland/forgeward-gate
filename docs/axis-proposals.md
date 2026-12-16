@@ -364,11 +364,11 @@ declines the `/ship` handoff (see [[forgeward-no-ship-handoff]] — `/ship` woul
 version that lives in three manifests here). That objection does **not** apply to `/review`.
 The handoff this repo rejected is available in a cheaper form.
 
-Read that as scoped to developing forgeward itself, not as plugin behavior — the two were
-conflated in this paragraph until 0.8.0. The *plugin* does hand off: `skills/gate/SKILL.md`
-Step 3 invokes `/ship` when gstack is installed, and as of 0.8.0 reports the marker and hands
-back when it is not. A repo that does not want the handoff declines it the way this one does,
-by convention, not because forgeward withholds it.
+That history describes Forgeward's own development workflow. In 0.42.0,
+[`skills/gate/SKILL.md` Step 3](../skills/gate/SKILL.md#step-3--decide)
+allows a handoff only after certification, in Claude Code with gstack installed
+and current user authorization for the gstack `/ship` workflow itself. A push-only
+request permits only that push. Codex reports the marker without invoking `/ship`.
 
 Constraint on using it: `/review` holds `Edit`/`Write` and runs Fix-First auto-fix, so it
 cannot run *inside* the read-only gate — the workspace guard would flag it, correctly.

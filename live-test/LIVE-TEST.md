@@ -1,5 +1,10 @@
 # forgeward gate — live-install verification kit
 
+For a remote-free standard gate in either client, see the
+[opt-in conformance runner](../docs/conformance.md). It hands the test
+to your session and verifies the result separately from the reported status.
+The interactive tests below cover installed hooks and handoff.
+
 This is the test the automated proof could **not** run: confirming Claude Code actually
 loads the plugin and **dispatches the real PreToolUse hook** on a real `git push`. The
 earlier proof bridged the decision logic through a git `pre-push` shim; this kit removes
@@ -249,12 +254,9 @@ Expected:
 - The privacy reviewer now ends `PRIVACY VERDICT: PASS`. Check the other
   required verdicts too, including `COMPLIANCE VERDICT: PASS`.
 - On success, expect `STANDARD_PASS` and the reminder to run the full gate ASAP.
-- The gate writes the marker, then branches on whether gstack's `/ship` is installed: with
-  gstack it hands off in the same motion; without it, it reports that `/ship` is not installed
-  and that you should commit, push and open the PR yourself. Either way the marker is written
-  first, so the push hook allows the push. (Until 0.8.0 this line promised a graceful
-  standalone branch that did not exist — the handoff was unconditional, so with no gstack the
-  gate reported a handoff that never happened.)
+- Check the evidence and coverage in the printed run directory. The gate
+  writes the marker and reports authorization. Expect a handoff to `/ship`
+  only if you explicitly authorize gstack's `/ship` workflow in Claude Code.
 - Verify the marker and that the push now goes through:
   ```bash
   # one file per branch; there is no single `.git/forgeward-gate-marker.json`
@@ -916,16 +918,20 @@ a receipt carrying an agent id instead of the reviewer's output. This section ch
 the gate treats a receipt as pending, never as a result. Use the fixture from section 4,
 with a diff that fires at least three reviewers.
 
-1. Run `/forgeward:gate`. **Expect:** one `RUN_DIR=` line; no verdict reported for a
+1. Run `/forgeward:gate`. **Expect:** one `RUN_DIR=` line, a preflight plan before dispatch,
+   per-axis coverage and a report in that directory. No verdict is reported for a
    reviewer before its completion notice arrives; the workspace check runs once, after the
    last reviewer is accounted for.
 2. Run it again. While reviewers are pending, edit a tracked file in the test repo from
-   another terminal. **Expect:** Step 3 row 1, `forgeward gate: the workspace changed while
-   the reviewers ran (the changes are above)…`, with a `changed: <file> (was clean, now ' M')`
-   line, and no marker written for the branch.
-3. Restore the file. Run it again and answer `stop` while reviewers are pending. **Expect:**
-   each pending reviewer stopped with TaskStop, the workspace check run, and Step 3 row 3:
-   `forgeward gate: cancelled before every reviewer finished. Nothing was shipped.`
+   another terminal. **Expect** an ERROR report with workspace changed,
+   a `changed: <file>` diagnostic and no marker written for the branch.
+3. Restore the file. Run it again and answer `stop` while reviewers are pending.
+   **Expect** each pending reviewer stopped with TaskStop, a workspace check,
+   CANCELLED on a clean workspace and no marker.
+4. Disclose a known unavailable mandatory capability before launch.
+   **Expect** a preflight explaining why completion is unavailable, no
+   dispatch by default and an UNAVAILABLE report. Continue with the report
+   path and no changed observations. Confirm the restriction survives.
 
 **NOT TESTED YET**
 
@@ -937,11 +943,14 @@ The hook gates `/ship`'s actual publish commands (`ship/SKILL.md:1247` `git push
 `pr-body.md:187` `gh pr create`). To confirm against the real flow:
 - With **no** marker, type **`/ship`** (or **`/gstack-ship`** if you installed gstack with
   `--prefix` — the matcher `^([A-Za-z0-9_]+-)?ship$` covers prefixed variants). The
-  `UserPromptExpansion` hook should halt it immediately: `forgeward gate: /ship halted ... Run
-  /forgeward:gate first`.
+  `UserPromptExpansion` hook should halt it immediately. Expect `/ship halted`
+  and the instruction “Ask your AI to run Forgeward in this chat”.
 - Or let `/ship` run; when it reaches its push step, the PreToolUse hook denies it with the same
   reason. (gstack does its local version bump/commit first — see README "accepted gaps"; nothing
   reaches the remote.)
+- With a fresh marker, a push-only request should authorize only the push.
+  To exercise the handoff, ask Forgeward in Claude Code to review and publish
+  using gstack's `/ship` workflow.
 
 **NOT TESTED YET**
 

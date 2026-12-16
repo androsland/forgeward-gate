@@ -129,27 +129,18 @@ snapshot_at="$(awk '/forgeward-workspace-guard\.sh" snapshot/{print NR; exit}' <
 [ -n "$revoke_at" ] && [ -n "$snapshot_at" ] && [ "$revoke_at" -lt "$snapshot_at" ] \
   && ok "Step 2 withdraws any earlier PASS before it snapshots or spawns anything" \
   || nok "Step 2 revoke ordering" "revoke=$revoke_at snapshot=$snapshot_at"
-case "$gate_step3" in
-  *'forgeward-write-marker.sh" "<base>" "<comma-separated fired reviewers>" "<BASE_SHA>" "<HEAD_SHA>" "<RUN_ID>" "<PROFILE>"'*)
-    ok "Step 3 hands the marker writer the commits Step 0 froze and this run's id" ;;
-  *) nok "Step 3 writer arguments" ;;
+# 0.38.0 moves the six prose rows into the shared evaluator. The lifecycle
+# suite drives the writer and guard and checks terminal revocation with actual Git.
+case "$gate_step2" in
+  *'python3 -I -S -B "<forgeward-root>/scripts/forgeward-gate.py" preflight "<RUN_DIR>" "<base>" "<BASE_SHA>" "<HEAD_SHA>" "<RUN_ID>" "<PROFILE>"'*'ACHIEVABLE=no'*'For each reviewer selected for launch'*'python3 -I -S -B "<forgeward-root>/scripts/forgeward-gate.py" finish "<RUN_DIR>" "<HEAD_SHA>" "<PLAN_ID>"'*)
+    ok "shared preflight precedes dispatch and finalization uses its pinned plan" ;;
+  *) nok "gate engine invocation, ordering or frozen arguments" ;;
 esac
-# Every --revoke in the skill must name the commit Step 0 froze: a bare one is a usage
-# error since the pre-landing review of 0.31.0, and before that it followed live HEAD.
-# Pin the VIOLATING form (bare occurrences == 0) with a floor on the right one (>= 7:
-# 2a's revoke, Step 3's rows 1-5, and the refused write in row 6).
-# `grep -o | wc -l` counts occurrences, not lines.
-revoke_all="$(grep -o 'forgeward-write-marker\.sh" --revoke' "$PLUGIN/skills/gate/SKILL.md" | wc -l)"
-revoke_frozen="$(grep -o 'forgeward-write-marker\.sh" --revoke "<HEAD_SHA>"' "$PLUGIN/skills/gate/SKILL.md" | wc -l)"
-[ "$((revoke_all - revoke_frozen))" -eq 0 ] && [ "$revoke_frozen" -ge 7 ] \
-  && ok "every --revoke in the gate skill names the frozen <HEAD_SHA>" \
-  || nok "bare --revoke in the gate skill" "all=$revoke_all frozen=$revoke_frozen"
-# Each Step 3 outcome that ends without a marker must carry its OWN revoke. A count over
-# the whole step stays green when one outcome loses its revoke and another gains a
-# second, so each outcome's text is cut out between its own two anchors and checked
-# alone. If EITHER anchor stops matching, the section is empty and the check fails -- a
-# missing end anchor must not let a section run on into the next outcome's revoke and
-# pass vacuously.
+writer_calls="$(grep -cF 'forgeward-write-marker.sh"' "$PLUGIN/skills/gate/SKILL.md")"
+revokes="$(grep -cF 'forgeward-write-marker.sh" --revoke "<HEAD_SHA>"' "$PLUGIN/skills/gate/SKILL.md")"
+[ "$writer_calls" -eq 2 ] && [ "$writer_calls" -eq "$revokes" ] \
+  && ok "skill only calls the writer for frozen-head start and emergency revocation" \
+  || nok "unexpected direct writer path" "calls=$writer_calls revokes=$revokes"
 between() { # between <text> <start> <end>: the text between the two, or nothing
   local t="$1"
   case "$t" in *"$2"*) ;; *) return 0 ;; esac
@@ -158,46 +149,12 @@ between() { # between <text> <start> <end>: the text between the two, or nothing
 }
 has() { case "$1" in *"$2"*) return 0 ;; esac; return 1; } # has <text> <literal>
 count_in() { grep -oF -- "$2" <<<"$1" | wc -l; }            # count_in <text> <literal>
+flat() { tr '\n' ' ' | tr -s ' '; }
 
-# 0.32.0: Step 3 is six numbered rows and the first match wins, so the order is part of
-# the contract (a FAIL must be reported before an incomplete sibling, a changed
-# workspace before either). Each label exactly once, at strictly increasing lines.
-step3_rows='**1. The workspace changed**
-**2. The workspace could not be checked**
-**3. The review did not run to completion**
-**4. A reviewer returned FAIL**
-**5. A reviewer is incomplete**
-**6. Every fired reviewer returned PASS**'
-rows_ok=true; last_at=0; rows_seen=0
-while IFS= read -r label; do
-  n="$(count_in "$gate_step3" "$label")"
-  at="$(awk -v l="$label" 'index($0, l) { print NR; exit }' <<<"$gate_step3")"
-  if [ "$n" -ne 1 ] || [ -z "$at" ] || [ "$at" -le "$last_at" ]; then rows_ok=false; fi
-  last_at="${at:-0}"; rows_seen=$((rows_seen + 1))
-done <<<"$step3_rows"
-[ "$rows_ok" = true ] && [ "$rows_seen" -eq 6 ] \
-  && ok "Step 3's six rows appear once each, in first-match order" \
-  || nok "Step 3 row order" "rows_seen=$rows_seen"
-# Rows 1-5 each revoke, cut out between consecutive labels; the refused write in row 6
-# revokes too.
-prev=""
-while IFS= read -r label; do
-  if [ -n "$prev" ]; then
-    section="$(between "$gate_step3" "$prev" "$label")"
-    has "$section" 'forgeward-write-marker.sh" --revoke "<HEAD_SHA>"' \
-      && ok "Step 3 withdraws the marker on row $prev" \
-      || nok "Step 3 revoke on row $prev" "section-bytes=${#section}"
-  fi
-  prev="$label"
-done <<<"$step3_rows"
-has "$(between "$gate_step3" '**4. A reviewer returned FAIL**' '**5. A reviewer is incomplete**')" '/forgeward:gate --<PROFILE>' \
-  && has "$(between "$gate_step3" '**5. A reviewer is incomplete**' '**6. Every fired reviewer returned PASS**')" '/forgeward:gate --<PROFILE>' \
-  && ok "failure and incomplete retry commands retain the selected profile" \
-  || nok "a retry would silently change the review profile"
-section="$(between "$gate_step3" 'If the writer exits non-zero' 'Then hand off')"
-has "$section" 'forgeward-write-marker.sh" --revoke "<HEAD_SHA>"' \
-  && ok "Step 3 withdraws the marker on a refused marker write" \
-  || nok "Step 3 revoke on a refused marker write" "section-bytes=${#section}"
+has "$gate_step3" '/forgeward:gate --<PROFILE>' && has "$gate_step3" '$gate --<PROFILE>' \
+  && has "$gate_step3" 'authorized: true' \
+  && ok "handoff requires authorization and any retry retains the profile" \
+  || nok "missing authorization or retry profile"
 
 # 0.32.0: Step 2 is four parts. Each heading exactly once and in order, so a cut between
 # two of them cannot silently run to the end of the file.
@@ -217,6 +174,60 @@ gate_2b="$(sed -n '/^### 2b — /,/^### 2c — /p' "$SKILL_GATE")"
 gate_2c="$(sed -n '/^### 2c — /,/^### 2d — /p' "$SKILL_GATE")"
 gate_2d="$(sed -n '/^### 2d — /,/^## Step 3 — /p' "$SKILL_GATE")"
 
+# The plugin skill is the entry point even when the user asks in prose. The
+# permission instructions also bind when the session cannot finish a gate.
+description="$(frontmatter_value "$SKILL_GATE" description)"
+gate_entry="$(sed -n '/^# \/forgeward:gate/,/^## Select the profile once/p' "$SKILL_GATE" | flat)"
+has "$description" 'Run the read-only Forgeward gate' \
+  && has "$description" 'asked to run Forgeward or prepare to ship or push with Forgeward' \
+  && has "$description" 'natural-language requests and the /forgeward:gate and $gate commands' \
+  && has "$gate_entry" "In the current Claude Code or Codex session, execute the bundled helpers yourself with the client's shell tool." \
+  && has "$gate_entry" 'In a host-controlled call, return only the requested read-only scope or review data. The host runs all lifecycle commands.' \
+  && ok "natural language and both command forms lead to the in-session gate; host calls return data only" \
+  || nok "AI gate discovery and execution"
+gate_profile="$(sed -n '/^## Select the profile once/,/^## Runtime compatibility/p' "$SKILL_GATE" | flat)"
+has "$gate_profile" 'Use **standard by default**.' \
+  && has "$gate_profile" 'An explicit natural-language request for the full Forgeward gate selects `--full`.' \
+  && has "$gate_profile" "Reject conflicting profile selections, including conflicts between the operator's wording and flags" \
+  && ok "an explicit full request selects the full profile and conflicting flags stop the run" \
+  || nok "natural-language profile selection"
+has "$gate_entry" "use the client's native approval flow if session policy allows it" \
+  && has "$gate_entry" 'Request approval only for that exact gate operation' \
+  && has "$gate_entry" 'initial revocation in Step 2a and finalization in Step 2d' \
+  && has "$gate_entry" 'Treat unknown or pending approval as neither granted nor denied.' \
+  && ok "required gate helpers can use client-native, operation-scoped approval" \
+  || nok "native approval scope"
+has "$gate_entry" 'Never hand a gate command to the user to run in a terminal or launch a nested CLI or local host to continue the gate.' \
+  && has "$gate_entry" 'Never request blanket approval, grant extra permissions to reviewers, or retry automatically.' \
+  && has "$gate_entry" 'After an explicit refusal, do not request escalation for that operation again.' \
+  && has "$gate_entry" 'In a noninteractive or locked session, respect the configured restrictions.' \
+  && has "$gate_entry" 'Report the permission block separately from code findings.' \
+  && ok "permission refusal stays in the client and is reported as a permission block" \
+  || nok "permission refusal handling"
+case "$(printf '%s' "$gate_2a" | flat)" in
+  *'Run the initial revocation even when finalization is known to be forbidden.'*'If the session already forbids this revocation and offers no approval path, report the restriction, warn that an earlier PASS may still authorize a push, and stop before attempting it.'*'forgeward-write-marker.sh" --revoke "<HEAD_SHA>"'*'If the client denies this operation, report the denial, warn that an earlier PASS may still authorize a push, and stop before launching reviewers.'*)
+    ok "allowed initial revocation runs even when finalization is forbidden, and a blocked revocation warns and stops" ;;
+  *) nok "initial revocation permission handling" ;;
+esac
+has "$(printf '%s' "$gate_2b" | flat)" 'If the session forbids a required finalization operation and offers no approval path, report the restriction before dispatch, mark reviewers not-started, and continue through 2c and 2d without launching anyone.' \
+  && ok "known finalization restrictions prevent dispatch and preserve accounting and cleanup" \
+  || nok "known finalization restriction"
+case "$(printf '%s' "$gate_2d" | flat)" in
+  *'If finalization is known to be forbidden with no approval path, skip `finish` and use the cleanup below.'*'If the engine cannot run, is denied, or fails without a report,'*'where current permissions allow each cleanup command. No handoff.'*'If revocation cannot be confirmed, warn that an earlier PASS may still authorize a push.'*)
+    ok "denied finalization permits only authorized cleanup and cannot hand off" ;;
+  *) nok "denied finalization" ;;
+esac
+case "$(printf '%s\n%s' "$description" "$gate_step3" | flat)" in
+  *'Hand off to gstack /ship only when available and the user specifically authorizes that workflow.'*'Only on exit zero with `authorized: true`'*'Then hand off only with specific user authorization for the gstack `/ship` workflow.'*'A request to run Forgeward or prepare to publish permits the gate only. A push-only request permits only that push. Honor any later limits or withdrawal of authorization.'*'**Claude Code with `gstack_ship: present`** → invoke the `ship` skill'*)
+    ok "a successful gate can hand off only with specific, current authorization for the ship workflow" ;;
+  *) nok "ship workflow authorization after gate success" ;;
+esac
+case "$(printf '%s' "$gate_2b" | flat)" in
+  *'the bare reviewer names in the keys of `plan.required` from `<RUN_DIR>/plan.json`. Keep the bare names in review evidence and reports.'*'`subagent_type` `forgeward:<bare-name>-reviewer`'*'`<forgeward-root>/agents/<bare-name>-reviewer.md`'*)
+    ok "bare names map to Claude agent types and Codex rubric paths while evidence uses bare names" ;;
+  *) nok "reviewer names for dispatch and evidence" ;;
+esac
+
 # The run directory is created and PRINTED in one command: a shell variable does not
 # survive into a later tool call, which is how 0.31.0's `$ART/tree-before` came to name a
 # file that never existed. Pin the violating form too: `$ART` may appear only where the
@@ -233,7 +244,7 @@ has "$gate_2a" '"<forgeward-root>/scripts/forgeward-workspace-guard.sh" snapshot
   || nok "2a snapshot command"
 checks="$(grep -oF -- 'forgeward-workspace-guard.sh" check' "$SKILL_GATE" | wc -l)"
 has "$gate_2d" '"<forgeward-root>/scripts/forgeward-workspace-guard.sh" check "<RUN_DIR>/snapshot"' && [ "$checks" -eq 1 ] \
-  && ok "the workspace is checked exactly once, in 2d" \
+  && ok "2d retains one emergency workspace check if the engine cannot start" \
   || nok "2d check command" "checks=$checks"
 # 2a's three stops, each between its own anchors.
 s1="$(between "$gate_2a" '--revoke "<HEAD_SHA>"' 'Then create this run')"
@@ -261,15 +272,6 @@ else
   else
     nok "2b launch-failed paragraph is not the pinned text" "2b-bytes=${#gate_2b} got='$lf'"
   fi
-fi
-# Step 3 row 2 and 2d: a check that was denied, timed out or never ran is "could not be
-# checked", not clean. Each section is cut between its own anchors, so a missing anchor
-# empties the cut and fails the assertion.
-row2="$(between "$gate_step3" '**2. The workspace could not be checked**' '**3. The review did not run to completion**')"
-if has "$row2" 'any other non-zero' && has "$row2" 'the check did not run or report a status'; then
-  ok "Step 3 row 2 covers a check that exited non-zero or did not run or report a status"
-else
-  nok "Step 3 row 2 wording" "row2-bytes=${#row2}"
 fi
 d_tail="$(between "$gate_2d" 'Exit 2, or any other non-zero' '## Step 3')"
 if has "$d_tail" 'denied, timed out, or never ran or reported a status' && has "$d_tail" 'never read'; then
@@ -356,7 +358,6 @@ esac
 # of the file, above the separator line that opens the ported body, so upstream's own text
 # cannot satisfy an assertion here. flat() folds line wrapping, so a re-wrap of the prose
 # does not redden them; a reworded rule does.
-flat() { tr '\n' ' ' | tr -s ' '; }
 TARGETED="$PLUGIN/agents/targeted-reviewer.md"
 tr_own="$(awk '/^---$/ { c++ } c >= 3 { exit } { print }' "$TARGETED" 2>/dev/null | flat)"
 [ "${#tr_own}" -ge 2000 ] && has "$tr_own" '`git show <HEAD_SHA>:<path>` reads a file' \
@@ -446,6 +447,7 @@ has "$gate_tbl" '| `compliance-reviewer` | **both profiles**' \
   && has "$gate_tbl" '| `security-reviewer` | **full only**' \
   && has "$(cat "$SKILL_GATE")" 'Use **standard by default**' \
   && has "$gate_step3" 'The vulnerability review is missing. Run /forgeward:gate --full ASAP.' \
+  && has "$gate_step3" 'In Codex, also give the native invocation `$gate --full` for that review.' \
   && has "$(cat "$PLUGIN/agents/compliance-reviewer.md")" 'COMPLIANCE VERDICT: PASS' \
   && ok "standard requires compliance and a visible reminder, full adds security" \
   || nok "profile routing and final reminder"
@@ -500,7 +502,7 @@ has "$fire_example" 'targeted(money,secret)' \
 # Non-goal: this pins the sentence that gives the classes to targeted-reviewer and
 # privacy its posture. A sentence elsewhere handing them to every reviewer would not
 # redden it, and nothing here asserts that absence.
-b_open="$(between "$gate_2b" 'The launch context is intentionally small.' 'For each fired reviewer' | flat)"
+b_open="$(between "$gate_2b" 'The launch context is intentionally small.' 'For each reviewer selected for launch' | flat)"
 has "$b_open" 'The reviewer each one concerns also gets its Step 1 classification, and no other reviewer does: `privacy-reviewer` the site posture of each route group it covers (Step 1a), and `targeted-reviewer` its classes (Step 1d).' \
   && ok "2b's opening paragraph gives privacy its posture and targeted its classes, and no other reviewer either" \
   || nok "2b opening paragraph classification sentence" "bytes=${#b_open}"
@@ -508,10 +510,10 @@ b_codex="$(between "$gate_2b" 'The prompt must also carry' 'Do not paraphrase' |
 has "$b_codex" 'and, for `privacy-reviewer` and `targeted-reviewer` only, that classification.' \
   && ok "2b's Codex prompt carries that classification for privacy and targeted only" \
   || nok "2b Codex must-also-carry classification" "bytes=${#b_codex}"
-row6="$(between "$gate_step3" '**6. Every fired reviewer returned PASS**' 'Then hand off' | flat)"
+row6="$(between "$gate_step3" 'Only on exit zero' 'Then hand off' | flat)"
 has "$row6" 'Each entry in the fired list is a bare reviewer name, and so is each name in the PASS report below: `targeted`, never `targeted(money,secret)`' \
   && ok "Step 3 gives the marker writer and the PASS report the bare targeted, never its classes" \
-  || nok "Step 3 row 6 bare targeted" "bytes=${#row6}"
+  || nok "Step 3 bare targeted" "bytes=${#row6}"
 
 # Package routing for a fresh install: the Codex manifest names only the Codex event
 # file. This proves the package contract, not how Codex treats old global trust state.
@@ -634,8 +636,10 @@ git -C "$R" commit -qam feature
 # reads only the event context and uses Claude's exit-2/stderr blocking contract.
 claude_expansion="$(printf '{"hook_event_name":"UserPromptExpansion","cwd":"%s","command_name":"ship","prompt":"/ship"}' "$R")"
 run_hook expansion "$claude_expansion"
-if [ "$st" -eq 2 ] && case "$out" in *'/ship halted'*) true;; *) false;; esac; then
-  ok "Claude UserPromptExpansion blocks a stale /ship with exit 2"
+claude_ship_reason='forgeward gate: /ship halted — could not confirm a fresh gate marker for the current code.
+Ask your AI to run Forgeward in this chat, or invoke /forgeward:gate. A successful gate writes the marker required to proceed.'
+if [ "$st" -eq 2 ] && [ "$out" = "$claude_ship_reason" ]; then
+  ok "Claude UserPromptExpansion blocks a stale /ship with exit 2 and points to the in-session gate"
 else
   nok "Claude UserPromptExpansion block contract" "st=$st out=$out"
 fi
@@ -643,8 +647,10 @@ fi
 # Codex UserPromptSubmit: representative current payload and top-level block decision.
 codex_ship="$(printf '{"hook_event_name":"UserPromptSubmit","cwd":"%s","prompt":"$ship","session_id":"s","turn_id":"t"}' "$R")"
 run_hook prompt-submit "$codex_ship"
-if [ "$st" -eq 0 ] && [ "$(json_value "$out" '.decision')" = block ] && [ -n "$(json_value "$out" '.reason')" ]; then
-  ok "Codex UserPromptSubmit blocks a stale direct ship invocation with JSON"
+codex_ship_reason='forgeward gate: ship halted — could not confirm a fresh gate marker for the current code. Ask your AI to run Forgeward in this chat, or invoke $gate. A successful gate writes the marker required to proceed.'
+if [ "$st" -eq 0 ] && [ "$(json_value "$out" '.decision')" = block ] \
+  && [ "$(json_value "$out" '.reason')" = "$codex_ship_reason" ]; then
+  ok "Codex UserPromptSubmit blocks a stale direct ship invocation with JSON and points to the in-session gate"
 else
   nok "Codex UserPromptSubmit block contract" "st=$st out=$out"
 fi
@@ -750,7 +756,7 @@ run_hook pretooluse "$codex_pre"
 # Version agreement across every version-bearing manifest. The Codex marketplace has
 # no version field in the current schema and points to the local plugin manifest.
 versions="$(jq -r '.version' "$PLUGIN/package.json" "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.codex-plugin/plugin.json"; jq -r '.plugins[0].version' "$PLUGIN/.claude-plugin/marketplace.json")"
-if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.35.1 ] \
+if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.42.0 ] \
   && [ "$(jq -r '.plugins[0].source.path' "$PLUGIN/.agents/plugins/marketplace.json")" = './' ] \
   && [ "$(jq -r '.plugins[0].name' "$PLUGIN/.agents/plugins/marketplace.json")" = forgeward ]; then
   ok "all four version-bearing manifests agree and Codex marketplace resolves locally"

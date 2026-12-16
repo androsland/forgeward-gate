@@ -15,6 +15,16 @@ allowed-tools:
 
 # /forgeward:ci-gate — draft the CI, then enforce it
 
+Keep publication and merge requirements separate. The installed local
+pre-push hook needs a fresh local marker before the first push. Hosted CI
+can check a published commit afterwards. The jobs drafted here cannot
+issue or replace that marker and do not run the gate reviewers. If the
+operator wants independent verification, describe the read-only `assess`
+and `verify` contracts in `<forgeward-root>/docs/gate-evidence.md`. Require
+trusted tooling and independently authenticated scope and artifact pins.
+Never automatically configure a new check, upload a private report, or
+change local enforcement to let remote CI run first.
+
 The old `readiness` skill drafted a CI file and walked away — it "gated nothing, blocked
 nothing." That is where a SQL-injection-class change reaches prod on a green PR. `ci-gate`
 keeps the half of `readiness` that was real engineering — evidence-based stack detection

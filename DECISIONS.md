@@ -5,6 +5,116 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — keep provider sessions under operator control
+
+**Date:** 2026-12-16 · **Version:** 0.42.0 (unreleased)
+
+The initial standard review of `c1f5719` found that counting CLI launches
+did not bound the cost of the work inside them. A session can delegate
+reviews. The two clients lack a shared way to enforce a total budget
+across that work. The initial prototype also saved raw calibration logs.
+
+Supersede automatic client launches in the optional host and calibration
+prototype. Use a bounded exchange with an authorized session. The operator
+controls the handoff and any account use. The normal plugin stays in chat.
+This trades unattended calibration for explicit control. The direct sample's
+status is operator-reported. Keep it separate from the recomputed evidence
+and observed marker. A sample cannot authorize publication.
+
+Keep the accepted reviewer statements needed for verification. Withhold
+rejected envelopes from storage while preserving safe findings and reasons.
+Some malformed submissions will consequently lack replayable evidence.
+No historical sample justifies accepting one.
+
+## DECISION — keep interactive gates in the current plugin session
+
+**Date:** 2026-12-16 · **Version:** 0.42.0 (unreleased)
+
+The read-only calibration fixture disallows permission prompts. Its failure
+to record a run does not establish that an interactive session will fail.
+Leading with an operator-run command made a second workflow look mandatory.
+
+Use the shared gate skill for requests in chat. The assistant runs the
+installed helpers and uses the client's ordinary approval flow for the
+specific operation when permitted. A refusal is final. No reviewer inherits
+additional permissions. A blocked start can leave an earlier marker valid,
+so report that risk before spending a review cycle. Finalization still
+requires the same evidence, workspace checks and writer.
+
+Keep the host as an explicit, separate option. Automatically starting
+another client could incur extra usage and change the permission context.
+Keep hooks fast and predictable. A blocked publish command explains how to
+request the gate in chat and never launches a paid review. Asking for a
+review alone grants no permission to publish. The optional Claude Code
+handoff requires authorization for the gstack `/ship` workflow itself,
+which can rewrite history and prepare release files beyond a simple push.
+
+## DECISION — let an operator-run local host own gate writes
+
+**Date:** 2026-12-16 · **Version:** 0.42.0 (unreleased)
+
+On two documentation-only fixtures a read-only Codex session could
+classify the range but could not record the initial gate run. The CLI
+returned zero without a gate report. Requiring all clients to write Git
+metadata couples publication policy to permissions unrelated to reviewing.
+
+Use an explicit local host as an alternative entry point. Keep the same
+frozen pair, revocation order, guard, plan validator, evaluator, writer and
+hook boundary. The host owns the arguments to every lifecycle operation.
+Only scope observations and reviewer evidence cross from the CLI as JSON.
+The first call is for scoping. The host computes the plan and publishes a
+preflight before the second call dispatches reviewers. Two calls cost
+more than one session and permissions can differ between them. A failed
+transport with a passing reply still withholds certification.
+
+The client receives no new permissions. No automatic retry outside a
+sandbox, persistent broker, project-supplied command, or alternate marker
+location is involved. Keep direct usage for capable clients and distinguish
+both paths in the calibration matrix.
+
+## DECISION — keep live calibration and supplemental assurance outside authorization
+
+**Date:** 2026-12-16 · **Version:** 0.41.0 (unreleased)
+
+A CLI can stop before it creates a gate run and still exit zero. Require a
+recomputable report and observe the fixture's marker or terminal revocation
+before treating a live run as measured. Capture context and versions. Never
+infer a provider-wide permission from one client session or change the next
+gate's mandatory coverage from historical samples.
+
+Distinguish declared reviewer work, observed local facts and attested
+independent evidence. Keep the existing local gate mandatory. An optional
+read-only check binds the complete local report to an externally approved
+digest, exact live commit pair, run, tier and marker. Only signed evidence
+adds a dependency on OpenSSH. The pinned approval names the producer and
+public key and sets an expiry. Require the whole independent bundle to pass
+under the same policy with distinct receipts. This costs more than importing
+one vote but avoids mixing scopes or promoting an incomplete bundle.
+
+Changing the hook to require this check, accepting a third-party result
+in lieu of local work, or moving first-push authorization to CI would each
+change the trust boundary. None is part of this decision. See the
+[workflow and limitations](docs/conformance.md).
+
+## DECISION — evaluate a frozen evidence plan before local certification
+
+**Date:** 2026-12-15 · **Version:** 0.38.0 (unreleased)
+
+Eight passing reviews could leave two mandatory axes unmeasured, discovered
+only after dispatch. The live model catalog answers a different question.
+Keep the operator's profile and the shared scoping rubric. Require explicit
+coverage against a run-bound plan and use one isolated Python 3.6+ stdlib
+engine on both clients. This adds Python to Claude gate orchestration.
+It supersedes the six prose decision rows from 0.32.0. An unreadable input
+without a measured blocker is a gap even where a rubric emits FAIL. It still
+prevents either marker. Separate known limitations, errors and cancellation
+from code blockers and keep the findings in all cases.
+
+Keep the 0.35.0 marker tiers, guard and revocation funnel, local trust model,
+hook dependencies and pre-push timing. CI verification of a trusted artifact
+is observational. A document cannot assert its own trust or replace a missing
+local review. See [assessment, alternatives and acceptance plan](docs/runtime-gate.md).
+
 ## DECISION — default Codex reviewers to Sol
 
 **Date:** 2026-12-15 · **Version:** 0.35.1
