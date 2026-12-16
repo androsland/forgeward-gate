@@ -2152,6 +2152,30 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Gate — evidence engine
 
+- **A reviewer that quotes the verdict format in prose loses its verdict, and nothing tells
+  it so.** `returned` in `scripts/forgeward_policy.py` counts every line matching
+  `\bVERDICT\s*:` (case-insensitive) and requires exactly one, so a review line quoting the
+  shape `<NAME> VERDICT: PASS|FAIL` reads as a second verdict and the review earns no
+  credit (`missing or duplicate verdict`). The full gate on this branch at `00298c1` lost
+  its security review that way: the reviewer was describing the final-pair rule this
+  branch changes. `docs/gate-evidence.md` reserves verdict lines for the record, but the
+  verdict-format text Step 2b gives every reviewer in `skills/gate/SKILL.md` lists the
+  screen's shapes and not this one. Decide whether that text gains one sentence (never
+  write the word VERDICT followed by a colon anywhere but the final verdict line, not even
+  inside backticks), or whether the count should look only at unindented lines outside
+  code spans; the second loosens a rule the security review just leaned on, so weigh it
+  against the rule's purpose. (targeted class-label gate run, 2026-12-16)
+  **Priority:** P2
+- **A Claude Code reviewer's hand-back can differ from the report it drafted, and only the
+  hand-back counts.** The same run's targeted reviewer drafted its report with
+  `**Gate.**` and `**Secret.**` headings, which pass the screen, then handed back a
+  rewritten report whose paragraphs open `Gate:` and `Secret:` followed by prose, which
+  the credential screen rejects. Step 2b already says the hand-back is the final reply;
+  this is evidence that the rewrite step is where label shapes appear, so any format rule
+  has to reach the hand-back, not only the draft. Nothing to change in the engine: the
+  draft is not the reply and must not be used in its place. (targeted class-label gate
+  run, 2026-12-16) **Priority:** P3
+
 - **`launch_receipt` compares a receipt's `model` with the plan's by exact string, so a
   full model ID and its alias read as a conflict.** `scripts/forgeward_policy.py` treats any
   non-null receipt `model` that differs from `requested["model"]` as
