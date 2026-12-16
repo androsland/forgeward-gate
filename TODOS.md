@@ -2175,6 +2175,35 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   has to reach the hand-back, not only the draft. Nothing to change in the engine: the
   draft is not the reply and must not be used in its place. (targeted class-label gate
   run, 2026-12-16) **Priority:** P3
+- **Low findings from the two full gates on `fix/reviewer-output-screen` (0.42.1), not
+  fixed there.** The second run passed 8 of 8 at `3caf6b1`. The first run, on
+  `00298c1`, was INCOMPLETE on reply format, but its findings are still findings. Filed
+  here because that branch was already gated and this one is stacked on it.
+  (maintainability, testing, targeted and compliance reviewers, 2026-12-16)
+  - `string` in `scripts/forgeward_policy.py` screens a statement field twice when
+    `field=True`: `screened`, then `safe_text` inside `require`. Two guards that must
+    agree. Route both paths through one `screen` call and choose the message.
+  - `account`'s `require(bounded_text(output), diagnostic)` is correct only because
+    `screen` checks size first, so `diagnostic` is never None when the size check fails.
+    Nothing states or asserts that order.
+  - The line-numbered field diagnostic is tested only through `issue` and `limitation`.
+    `completed`, `location` and `fix` share the `field=True` path with no row in the
+    field-rejection table of `test/gate-parity-test.py`. Medium in the first run, Low in
+    the second.
+  - The screen-helper test has no input where a credential check and an email check
+    both fire on different lines, so the order of the checks is pinned only indirectly.
+  - The tests expect the literal `over 128 KiB` where the engine derives it from
+    `MAX_TEXT_BYTES`, so changing the cap reddens them for an unrelated reason.
+  - The credential-screen guidance lives in two places that must agree: the Step 2b
+    verdict-format text in `skills/gate/SKILL.md` and the class-label sentence in
+    `agents/targeted-reviewer.md`. Nothing ties them together.
+  - Whether a re-sent report drops or contradicts the first reply is judged by the
+    orchestrating model, not by engine code. It can only withhold credit, never grant it.
+  - Nothing in the repo records mutation checks for the 0.42.1 screen and final-pair
+    guards (`291521b`..`9a64f07`). The class-label rubric test added in `00298c1` was
+    mutation-checked on 2026-12-16 (three mutations, each red).
+
+  **Priority:** P3
 
 - **`launch_receipt` compares a receipt's `model` with the plan's by exact string, so a
   full model ID and its alias read as a conflict.** `scripts/forgeward_policy.py` treats any
