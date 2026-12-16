@@ -51,6 +51,24 @@ positive votes cross runs"), so the bounds are written down here. The full desig
   carries `reuse` only when `--previous` or `--fresh` was given, and only reused rows
   carry `reused`. That is what keeps 0.42.x reports verifying, and it is pinned by a
   test.
+- **Twelve reuse guards are mutation-checked, at `78b5516`.** Each mutation was
+  applied to a scratch copy of the tree, asserted to apply exactly once, and run
+  against the tests named here. All twelve reddened their tests:
+  - ledger digest: test_06 and test_14;
+  - started/finished state: test_15;
+  - one hop: test_12;
+  - 24-hour limit: test_09;
+  - ancestry: test_08;
+  - unknown delta, live check alone and with the pure check: test_02, test_03 and
+    test_22;
+  - test class widened to seo: test_01;
+  - finish re-verification: test_13 and test_17;
+  - reused row accounted against the new plan id: test_01 and test_16b;
+  - `closing_run_id` acceptance: test_01 and test_26;
+  - per-entry re-accounting of `reusable`: test_05b.
+
+  This is a snapshot. A guard added later carries no such record until someone
+  mutates it.
 
 ## DECISION — the reviewer-output screen stays strict; reviewers are told its shapes, and a rejection names the check
 

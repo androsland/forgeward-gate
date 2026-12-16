@@ -121,8 +121,10 @@ PLAN
   A carried denial too long to fit a request drops the hints, not the run.
   A new explicit observation with a reason can supersede them. There is no
   global session cache. Keep a private copy if the temporary artifact root is
-  periodically cleared. `--fresh` forces a full run. With neither flag,
-  preflight reuses nothing and the plan carries no `reuse` section.
+  periodically cleared. `--fresh` forces a full run. Given neither flag,
+  the engine's `preflight` reuses nothing and the plan carries no `reuse`
+  section. The local host and the gate skill sit a layer above and always
+  pass one of the two: `--previous last` unless the run is fresh.
 
 ### Incremental reruns
 

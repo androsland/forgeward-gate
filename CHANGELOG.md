@@ -11,7 +11,7 @@
   with their original run, commit, reviewer and time. The full branch diff
   still decides which reviewers and coverage the run requires. This is the
   default in `/forgeward:gate`, `$gate` and the local host. `--fresh` launches
-  every required reviewer.
+  every required reviewer, which every run did before 0.43.0.
 - Preflight prints each required reviewer with `run` or `reuse` and the
   reason. The preflight gives the planned launch count and the report the
   number that actually ran.

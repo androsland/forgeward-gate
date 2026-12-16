@@ -2175,6 +2175,33 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   has to reach the hand-back, not only the draft. Nothing to change in the engine: the
   draft is not the reply and must not be used in its place. (targeted class-label gate
   run, 2026-12-16) **Priority:** P3
+- **A reviewer can end on a bare `VERDICT: PASS` and lose its verdict.** `returned` in
+  `scripts/forgeward_policy.py` accepts only `<NAME> VERDICT: PASS` or `FAIL` on the last
+  line, with the reviewer's bare name upper-cased, and rejects anything else as
+  `invalid final verdict or wrong axis`. The full gate on `feat/incremental-rerun` at
+  `78b5516` lost its security review that way. The reply passed the screen, carried a
+  `FORGEWARD` line and no Critical or High finding, and ended on `VERDICT: PASS`, while
+  `agents/security-reviewer.md` names `SECURITY VERDICT: PASS`. The 0.42.1 re-send does not
+  apply, by design: it fires only when a reply carries neither line. That run's launch
+  prompts carried the sentence the first entry in this section proposes (write the word
+  VERDICT followed by a colon only on the final verdict line), which may have pushed the
+  reviewer toward the bare form; one run cannot tell. Decide whether Step 2b's
+  verdict-format text names each reviewer's exact final line, which would also settle
+  how that sentence is worded. Weigh any loosening of the engine against its axis check,
+  which is what this rejection reports. (full gate on feat/incremental-rerun, 2026-12-16)
+  **Priority:** P2
+- **Low findings from the full gate on `feat/incremental-rerun` (0.43.0), not fixed
+  there.** The run at `78b5516` was INCOMPLETE on the security reply's verdict line alone
+  (entry above); its findings are still findings. (maintainability reviewer, 2026-12-16)
+  **Priority:** P3
+  - `finished_at` is bounded by a bare `2 ** 32` in `scripts/forgeward-gate.py`. Name it
+    beside the module's other constants.
+  - `REUSE_TTL_SECONDS = 86400` in `scripts/forgeward_policy.py` would read better as
+    `24 * 60 * 60`.
+  - The historical-report field check, `policy.fields(saved, HISTORICAL ...,
+    "historical report")`, appears at two call sites in `scripts/forgeward-gate.py`, one
+    building its field list conditionally, so a schema change must touch both. Extract a
+    helper.
 - **Low findings from the two full gates on `fix/reviewer-output-screen` (0.42.1), not
   fixed there.** The second run passed 8 of 8 at `3caf6b1`. The first run, on
   `00298c1`, was INCOMPLETE on reply format, but its findings are still findings. Filed
