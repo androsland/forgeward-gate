@@ -43,6 +43,9 @@
   or `--full` keeps its 0.43.0 plans and reports byte for byte
   (`test/gate-auto-test.py` compares them with the engine at commit `11209ed`), with
   one exception, below.
+- The local host's `--help` now describes the three profiles, `--previous`'s
+  `last` default and `--fresh`, so a caller who passes no flag can see both
+  defaults without reading the changelog.
 - `--full` no longer honours a security denial carried from an earlier report, so its
   plan after a refusal differs from 0.43.0's: it launches security instead of planning
   it unavailable.

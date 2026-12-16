@@ -335,8 +335,8 @@ snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
     PASS) [[ ",$fired," = *,security,* ]] || return 1 ;;
     *) return 1 ;;
   esac
-  # The advisory field is only cross-checked against the result. An absent one is a
-  # marker written before 0.44 and is allowed with today's reminder.
+  # The advisory field is only cross-checked against the result. An absent one means the
+  # marker predates the field, and it is allowed with the missing-review reminder.
   case "$security" in
     '') ;;
     passed) [ "$result" = PASS ] || return 1 ;;

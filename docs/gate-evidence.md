@@ -144,7 +144,12 @@ design and its reasons are in `docs/incremental-reruns-design.md`.
   so does a run whose entry was replaced, or whose commit a newer gate run
   started on, before its own finish recorded it, and a run that finished
   with uncommitted tracked changes in the checkout. Finish closes the ledger
-  of the branch preflight recorded, even if the checkout has moved.
+  of the branch preflight recorded, even if the checkout has moved. Nothing
+  expires an entry. Deleting the whole `forgeward-gate-ledger` directory by
+  hand between runs costs reuse only: each branch's next run reuses nothing,
+  as on its first run. Leave `forgeward-gate-preflights` in place while any
+  ledger entry remains, because its records are what refuse reuse of a run
+  whose commit a newer run started on.
 * **Full run instead of reuse.** Any of these means every required reviewer
   runs, with the reason in the preflight table:
   * `--fresh`

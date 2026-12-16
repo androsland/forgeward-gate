@@ -78,6 +78,14 @@ positive votes cross runs"), so the bounds are written down here. The full desig
   the Git common directory as the user can already forge a run file and a marker. The
   ledger defends against stale, altered, foreign and cherry-picked reports and against
   a reviewer's write during a run. It is not a defence against the user.
+- **Every file holding reviewer output is already private; the directory names are
+  not secret.** `save` writes through `tempfile.NamedTemporaryFile`, which creates
+  0600 files, and the `xb` copies (`plan.json`, `ledger.json`, `previous.json`) sit
+  in a run directory `mktemp -d` makes 0700. Measured on the run that gated
+  `c4b5fcc`: run directory 0700, `report.json` and `preflight.txt` 0600, `plan.json`
+  0644 inside it. The ledger and preflight directories take the umask, so they list
+  branch names and commit ids, which `.git/refs` lists already. This answers a Low
+  the privacy reviewer raised on that run (gate review, 2026-12-16).
 - **Reuse is one hop, and age counts from the original review.** A result reused once
   is never reused again, so a chain cannot carry a pass forward indefinitely. The
   24-hour limit bounds everything the delta cannot see: new advisories, dependencies

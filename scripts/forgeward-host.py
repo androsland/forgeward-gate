@@ -194,10 +194,15 @@ def run(runtime, profile="auto", previous=None, reviewers=None, partial=False, f
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("runtime", choices=("codex", "claude"))
-    parser.add_argument("--profile", choices=("auto", "standard", "full"), action="append")
+    parser.add_argument("--profile", choices=("auto", "standard", "full"), action="append",
+                        help="auto (default) runs the vulnerability review and falls back to "
+                             "STANDARD_PASS only on a structured refusal; standard skips it; "
+                             "full requires it")
     origin = parser.add_mutually_exclusive_group()
-    origin.add_argument("--previous", default="last", metavar="PATH|last")
-    origin.add_argument("--fresh", action="store_true")
+    origin.add_argument("--previous", default="last", metavar="PATH|last",
+                        help="reuse unaffected passes from a report path, or from the branch's "
+                             "latest finished run (last, the default)")
+    origin.add_argument("--fresh", action="store_true", help="reuse nothing and review everything")
     parser.add_argument("--reviewers", help="explicit Codex model policy as JSON")
     parser.add_argument("--partial", action="store_true", help="review permitted axes despite known gaps")
     args = parser.parse_args()
