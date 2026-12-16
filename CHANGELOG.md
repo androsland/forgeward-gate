@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.42.1 — Unreleased
+
+### Fixed
+
+- A reviewer reply that trips the sensitive-content screen now says which
+  check it failed and on which line: for example
+  `invalid output: credential-shaped text on line 3`. The matched text is
+  never shown. The screen is exactly as strict as before.
+- Reviewers are told, as part of the verdict format, which harmless-looking
+  phrasings void their whole reply (`password: never logged`) and how to
+  write them instead. The targeted reviewer is told never to write a class
+  name followed by a colon or an equals sign, whether it assessed the class
+  or ruled it out and whether the label is a heading, bold or a list item,
+  and to write `**Secret class: assessed, no finding.**` or a sentence
+  instead. A reply headed `**Secret: assessed, no finding.**` voided a
+  whole targeted review.
+- Blank lines between the `FORGEWARD` line and the verdict, or after the
+  verdict, no longer cost a reviewer its credit. Any other line there still
+  does, and the blank lines are never retained.
+- The gate copies each reviewer's final reply only. When that reply carries
+  neither a `FORGEWARD` line nor a verdict, the gate may ask the same
+  reviewer once, with a fixed message, to re-send its report, and says so
+  in its report. A re-sent report that drops a finding or verdict the
+  first reply stated earns no credit.
+
+### Upgrade note
+
+- `verify` checks a report against the installed rubrics, and the targeted
+  rubric changed. A 0.42.0 report whose plan included `targeted` no longer
+  verifies under 0.42.1. A 0.42.0 report rejected for unsafe output never
+  verified: it stores no evidence to replay.
+
 ## 0.42.0 — Unreleased
 
 - Run Forgeward in your existing Claude Code or Codex chat. The plugin

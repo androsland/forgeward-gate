@@ -139,6 +139,45 @@ Critical, High, Medium, Low or Informational. Include all findings. Never store
 credentials, raw tool logs or private data. If a reply cannot be transferred
 safely, withhold it and record a reason.
 
+The engine screens the whole reply, and one match voids all of it: the reply
+earns no credit and its text is not retained. Safe structured findings in it
+still count, so a blocker it reports can still fail the gate. Reviewers get
+the shapes in plain words as part of the verdict format
+(`skills/gate/SKILL.md` Step 2b): never secret, token, password, passwd,
+api_key or api_token, in any spelling such as apiKey or API-key, alone or
+ending a longer name such as client_secret, followed by a colon or an equals
+sign, even as a label; never the word bearer followed by another word; never
+a private-key header line; no email address except at exactly example.com,
+example.net or example.org or under the .example, .invalid, .localhost or
+.test domains; and no control or text-direction characters. A rejection names the failed check and its 1-based line, never
+the matched text: `invalid output: credential-shaped text on line 3`,
+`invalid output: email address outside the reserved domains on line 3`,
+`invalid output: control or direction character on line 3` or
+`invalid output: over 128 KiB`. A statement field that fails names the field
+and its line within that field, such as
+`invalid issue: credential-shaped text on line 1 of the field`. Lines are
+counted as Python's `str.splitlines()` counts them.
+
+The screen stays this strict on purpose. Ordinary sentences trip it
+(`password: never logged`, `CSRF token: missing on the form`, `OAuth bearer
+tokens are not read here`). A false positive costs a rerun; a false negative
+stores a credential in a retained report, and every narrower rule considered
+let a real one through. The instruction is the remedy, not a looser pattern.
+Non-goals: the screen still voids credit for a reply holding a real
+credential; it cannot stop a reviewer that ignores the instruction, for which
+the named check is the backstop; and it cannot see a credential shape its
+patterns do not know.
+
+Whitespace-only lines between the `FORGEWARD` line and the verdict, or after
+the verdict, are ignored and never retained. Any other line there still
+fails. The final reply must carry the whole report, and the client copies
+that reply only: on Claude Code it is the message the agent hands back.
+Step 2c of the skill allows one fixed re-send request when a final reply
+carries neither a `FORGEWARD` line nor a verdict line. The client discloses
+it in its own report; the engine does not record it. When the re-sent report
+drops or contradicts a finding or verdict the first reply stated, the client
+gives that review a reason, which withholds its credit.
+
 After the final response or confirmed accounting for each reviewer, invoke
 `python3 -I -S -B "$plugin/scripts/forgeward-gate.py" finish "$directory" "$head" "$plan_id"`
 once. Supply the following shape on stdin. This fragment illustrates an

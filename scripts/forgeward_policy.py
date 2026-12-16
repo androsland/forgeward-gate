@@ -44,15 +44,47 @@ def bounded_text(value):
             len(value.encode("utf-8", "surrogatepass")) <= MAX_TEXT_BYTES)
 
 
-def safe_text(value):
-    if not bounded_text(value) or UNSAFE_CHAR.search(value) or CREDENTIAL.search(value):
-        return False
+def line_of(text, offset):
+    # 1-based, counted with str.splitlines() as returned() counts a reply's lines.
+    # The sentinel makes a match at the start of a line count that line.
+    return len((text[:offset] + ".").splitlines())
+
+
+def screen(value):
+    """Name the first check safe_text fails, and the 1-based line it fails on.
+
+    None means safe. The line is None for the whole-value checks. Never return
+    the matched text: a diagnostic is retained, and the match may be a credential.
+    """
+    if not isinstance(value, str):
+        return "not a string", None
+    if not bounded_text(value):
+        return "over {} KiB".format(MAX_TEXT_BYTES // 1024), None
+    for pattern, check in ((UNSAFE_CHAR, "control or direction character"),
+                           (CREDENTIAL, "credential-shaped text")):
+        match = pattern.search(value)
+        if match:
+            return check, line_of(value, match.start())
     for match in EMAIL.finditer(value):
         domain = match[1].lower()
         if domain not in ("example.com", "example.net", "example.org") and not domain.endswith(
                 (".example", ".invalid", ".localhost", ".test")):
-            return False
-    return True
+            return "email address outside the reserved domains", line_of(value, match.start())
+    return None
+
+
+def safe_text(value):
+    return screen(value) is None
+
+
+def screened(value, label, where=""):
+    """The diagnostic for a value safe_text rejects, or None. Deterministic for replay."""
+    failure = screen(value)
+    if failure is None:
+        return None
+    check, line = failure
+    return "invalid {}: {}{}".format(
+        label, check, "" if line is None else " on line {}{}".format(line, where))
 
 
 def require(condition, message):
@@ -65,7 +97,12 @@ def fields(obj, names, label):
             "invalid {} fields (expected {})".format(label, names))
 
 
-def string(value, label, empty=False):
+def string(value, label, empty=False, field=False):
+    # A reviewer's statement field names the failed screen check, so an operator
+    # can see why a reply lost credit. Every other input keeps its bare label.
+    if field:
+        diagnostic = screened(value, label, " of the field")
+        require(diagnostic is None, diagnostic)
     require(safe_text(value) and (empty or value.strip()), "invalid " + label)
     return value
 
@@ -75,9 +112,9 @@ def sequence(items, label):
     return items
 
 
-def strings(items, label):
+def strings(items, label, field=False):
     for item in sequence(items, label):
-        string(item, label)
+        string(item, label, field=field)
     require(len(items) == len(set(items)), "duplicate " + label)
     return items
 
@@ -200,6 +237,9 @@ def returned(row, output, plan_id, checks):
     """Validate the reviewer's own structured statement and final line separately."""
     name = row["reviewer"]
     lines = output.splitlines()
+    # The final pair is the last two lines with content. Whitespace-only lines
+    # carry nothing, so they may separate or follow it and are never retained.
+    content = [index for index, line in enumerate(lines) if line.strip()][-2:]
     statements = [line for line in lines if re.match(r"\s*FORGEWARD\b", line)]
     require(statements, "missing FORGEWARD evidence")
     malformed = False
@@ -215,7 +255,7 @@ def returned(row, output, plan_id, checks):
                     fields(finding, "severity location issue fix", "finding")
                     require(finding["severity"] in SEVERITIES, "unknown severity")
                     for key in ("location", "issue", "fix"):
-                        string(finding[key], key)
+                        string(finding[key], key, field=True)
                     row["findings"].append(finding)
                 except ValueError as exc:
                     malformed = True
@@ -227,8 +267,8 @@ def returned(row, output, plan_id, checks):
             row["reasons"].append(str(exc))
     require(len(statements) == 1, "duplicate FORGEWARD evidence")
     require(statements[0].startswith("FORGEWARD "), "invalid FORGEWARD evidence prefix")
-    row["limitations"] = strings(statement["limitations"], "limitation")
-    completed = strings(statement["completed"], "completed coverage")
+    row["limitations"] = strings(statement["limitations"], "limitation", field=True)
+    completed = strings(statement["completed"], "completed coverage", field=True)
     require(set(completed) <= set(checks), "unexpected coverage")
     row["completed"] = completed
     missing = sorted(set(checks) - set(completed))
@@ -236,13 +276,15 @@ def returned(row, output, plan_id, checks):
         row["reasons"].append("missing coverage " + ", ".join(missing))
     verdicts = [line for line in lines if re.search(r"\bVERDICT\s*:", line, re.I)
                 and line != statements[0]]
+    kept = output.splitlines(keepends=True)
     if row["state"] == "unavailable" and not verdicts:
-        require(statements[0] == lines[-1], "expected final FORGEWARD evidence")
-        return None if malformed else output.splitlines(keepends=True)[-1]
+        require(statements[0] == lines[content[-1]], "expected final FORGEWARD evidence")
+        return None if malformed else kept[content[-1]]
     require(len(verdicts) == 1, "missing or duplicate verdict")
     expected = name.upper() + " VERDICT: "
-    require(len(lines) >= 2 and statements[0] == lines[-2], "expected FORGEWARD before final verdict")
-    require(verdicts[0] == lines[-1] and verdicts[0] in (expected + "PASS", expected + "FAIL"),
+    require(len(content) == 2 and statements[0] == lines[content[0]],
+            "expected FORGEWARD before final verdict")
+    require(verdicts[0] == lines[content[1]] and verdicts[0] in (expected + "PASS", expected + "FAIL"),
             "invalid final verdict or wrong axis")
     row["verdict"] = verdicts[0][len(expected):]
     blocking = any(f["severity"] in BLOCKING for f in row["findings"])
@@ -251,7 +293,7 @@ def returned(row, output, plan_id, checks):
         malformed = True
     # Keep the exact statement and verdict. Introductory prose is not used
     # by the decision and can contain arbitrary logs.
-    return None if malformed else "".join(output.splitlines(keepends=True)[-2:])
+    return None if malformed else kept[content[0]] + kept[content[1]]
 
 
 def launch_receipt(receipt, requested, reasons):
@@ -285,11 +327,12 @@ def account(row, receipt, review, plan, plan_id):
         row["reasons"].append(str(exc))
         reason = ""
     output = review.get("output")
-    require(bounded_text(output), "invalid output")
-    if not safe_text(output):
+    diagnostic = screened(output, "output")
+    require(bounded_text(output), diagnostic)
+    if diagnostic:
         # A bounded, unsafe reply can't receive credit or be retained. Inspect
         # its structured fields separately so safe findings remain visible.
-        row["reasons"].append("invalid output")
+        row["reasons"].append(diagnostic)
         malformed = True
     if state == "not-started":
         require(receipt is None and review.get("agent_id") is None, "unexpected launch receipt")

@@ -2150,6 +2150,44 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   file is executable behaviour and gets its own PR. (gate testing-reviewer, 2026-08-27)
   **Priority:** P2
 
+## Gate — evidence engine
+
+- **A reviewer that quotes the verdict format in prose loses its verdict, and nothing tells
+  it so.** `returned` in `scripts/forgeward_policy.py` counts every line matching
+  `\bVERDICT\s*:` (case-insensitive) and requires exactly one, so a review line quoting the
+  shape `<NAME> VERDICT: PASS|FAIL` reads as a second verdict and the review earns no
+  credit (`missing or duplicate verdict`). The full gate on this branch at `00298c1` lost
+  its security review that way: the reviewer was describing the final-pair rule this
+  branch changes. `docs/gate-evidence.md` reserves verdict lines for the record, but the
+  verdict-format text Step 2b gives every reviewer in `skills/gate/SKILL.md` lists the
+  screen's shapes and not this one. Decide whether that text gains one sentence (never
+  write the word VERDICT followed by a colon anywhere but the final verdict line, not even
+  inside backticks), or whether the count should look only at unindented lines outside
+  code spans; the second loosens a rule the security review just leaned on, so weigh it
+  against the rule's purpose. (targeted class-label gate run, 2026-12-16)
+  **Priority:** P2
+- **A Claude Code reviewer's hand-back can differ from the report it drafted, and only the
+  hand-back counts.** The same run's targeted reviewer drafted its report with
+  `**Gate.**` and `**Secret.**` headings, which pass the screen, then handed back a
+  rewritten report whose paragraphs open `Gate:` and `Secret:` followed by prose, which
+  the credential screen rejects. Step 2b already says the hand-back is the final reply;
+  this is evidence that the rewrite step is where label shapes appear, so any format rule
+  has to reach the hand-back, not only the draft. Nothing to change in the engine: the
+  draft is not the reply and must not be used in its place. (targeted class-label gate
+  run, 2026-12-16) **Priority:** P3
+
+- **`launch_receipt` compares a receipt's `model` with the plan's by exact string, so a
+  full model ID and its alias read as a conflict.** `scripts/forgeward_policy.py` treats any
+  non-null receipt `model` that differs from `requested["model"]` as
+  `conflicting launch model`, accounts the reviewer `errored`, and the run decides ERROR.
+  Claude Code launch receipts reported no model on the 2026-12-16 runs, so the gate records
+  `null` and the comparison never fires there today. A client that recorded the
+  transcript's full ID (`claude-sonnet-5-5`) against the plan's `sonnet` alias would get a
+  false ERROR on every reviewer. Recorded, not fixed: no current client produces that
+  shape. Fix it before one does, at one place that maps aliases to IDs; a looser string
+  comparison would accept a model the plan never named. (reviewer-output screen,
+  2026-12-16) **Priority:** P3
+
 ## Enforcement boundary
 
 - **The local gate is strong, not indestructible, and this is by design.**
@@ -2167,6 +2205,18 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   **Priority:** —
 
 ## Housekeeping
+
+- **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`
+  then skips every later suite.** (targeted class-label fix, 2026-12-16) One `npm test`
+  run under WSL2 failed `standard direct ship guard` and `pre-fix extended-root
+  regression control`, each with the sole output
+  `<3>WSL (…) ERROR: UtilAcceptVsock:273: accept4 failed 110`: the Windows binary never
+  answered, so no assertion was reached. The unchanged tree passed all 40 on the next
+  run. Because `npm test` chains suites with `&&`, the flake also hid the result of every
+  suite after it, the parity suite included. Seen on one run, 2026-12-16; the output
+  points at the host's interop, not the hooks. Decide whether the suite should report an interop failure as
+  a skip with its own message rather than as a failed assertion, without letting a real
+  hook failure pass for one. **Priority:** P3
 
 - **`test/dual-client-test.sh` pins the release version as a literal, so every bump
   hand-edits an assertion whose stated property is agreement, not value.** (surfaced by
