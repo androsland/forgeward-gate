@@ -40,7 +40,7 @@ def freeze(profile):
     return dict(repository=root.as_posix(), base_ref=ref, base=base, head=head, profile=profile)
 
 
-def start(scope, previous):
+def start(scope, previous, fresh=False):
     head = scope["head"]
     result = capture("write-marker", "--revoke", head).splitlines()
     require(result and result[-1].startswith(b"RUN_ID="), "missing initial revocation receipt")
@@ -55,7 +55,7 @@ def start(scope, previous):
     gate.emit("RUN_DIR=" + directory.as_posix())
     args = argparse.Namespace(directory=directory, ref=scope["base_ref"], base=scope["base"],
                               head=head, profile=scope["profile"], run=run, previous=previous,
-                              plan_id="unavailable")
+                              fresh=fresh, plan_id="unavailable")
     baseline = capture("workspace-guard", "snapshot", head)
     with (directory / "snapshot").open("xb") as out:
         out.write(baseline)
@@ -96,10 +96,16 @@ def unstarted(name, reason):
     return dict(reviewer=name, agent_id=None, state="not-started", reason=reason, output="")
 
 
+def launched(plan):
+    """The required reviewers the plan decides to run. A reused result is never relaunched."""
+    reused = policy.reused_names(plan)
+    return {name: ids for name, ids in plan["required"].items() if name not in reused}
+
+
 def undispatched(plan, outcome, reason):
     return gate.encoded(dict(schema=policy.SCHEMA, plan_id=policy.digest(plan),
                              outcome=outcome, reason=reason, receipts={}, reviews=[
-                                 unstarted(name, reason) for name in plan["required"]]))
+                                 unstarted(name, reason) for name in launched(plan)]))
 
 
 def collect(args, baseline, scope, runtime, operator, partial):
@@ -127,8 +133,12 @@ def collect(args, baseline, scope, runtime, operator, partial):
     if plan["requested"]["model"] is None:
         return undispatched(plan, "launch-failed", request["selection"]), None
     denied = {k for k, v in plan["capabilities"].items() if v["state"] == "unavailable"}
-    required = {name: ids for name, ids in plan["required"].items()
-                if not denied.intersection(ids)}
+    launch = launched(plan)
+    if not launch:
+        # Everything is reused. The engine inserts and re-verifies those results itself.
+        return gate.encoded(dict(schema=policy.SCHEMA, plan_id=args.plan_id, outcome="finished",
+                                 reason="", receipts={}, reviews=[])), None
+    required = {name: ids for name, ids in launch.items() if not denied.intersection(ids)}
     if denied and (not partial or not required or denied.intersection({"launch", "read"})):
         return undispatched(plan, "finished", "Mandatory capability unavailable"), None
     payload = dict(scope, required=required, requested=plan["requested"],
@@ -140,19 +150,21 @@ def collect(args, baseline, scope, runtime, operator, partial):
         # Keep valid, plan-bound findings for diagnosis even on a failed transport.
         error = "{} review exchange failed. Reviewer stops unconfirmed.".format(runtime)
     args._skipped_reviews = []
-    for name in sorted(set(plan["required"]) - set(required)):
+    for name in sorted(set(launch) - set(required)):
         missing = denied.intersection(plan["required"][name])
         reason = "Unavailable — " + ", ".join(sorted(missing))
         args._skipped_reviews.append(unstarted(name, reason))
     return raw, error
 
 
-def run(runtime, profile="standard", previous=None, reviewers=None, partial=False):
+def run(runtime, profile="standard", previous=None, reviewers=None, partial=False, fresh=False):
     require(runtime == "codex" or reviewers is None, "reviewer overrides require Codex")
+    require(not (fresh and previous), "--fresh and --previous are mutually exclusive")
     operator = policy._codex.read_policy(reviewers if reviewers is not None else "{}")
-    previous = previous.resolve() if previous else None
+    if previous is not None and previous != "last":
+        previous = Path(previous).resolve()
     scope = freeze(profile)
-    args, baseline = start(scope, previous)
+    args, baseline = start(scope, previous, fresh)
     raw, error = b"", None
     try:
         raw, error = collect(args, baseline, scope, runtime, operator, partial)
@@ -173,13 +185,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("runtime", choices=("codex", "claude"))
     parser.add_argument("--profile", choices=("standard", "full"), action="append")
-    parser.add_argument("--previous", type=Path)
+    origin = parser.add_mutually_exclusive_group()
+    origin.add_argument("--previous", default="last", metavar="PATH|last")
+    origin.add_argument("--fresh", action="store_true")
     parser.add_argument("--reviewers", help="explicit Codex model policy as JSON")
     parser.add_argument("--partial", action="store_true", help="review permitted axes despite known gaps")
     args = parser.parse_args()
     if args.profile and len(args.profile) != 1:
         parser.error("select the gate profile exactly once")
     args.profile = args.profile[0] if args.profile else "standard"
+    if args.fresh:
+        args.previous = None
     try:
         return run(**vars(args))
     except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as exc:

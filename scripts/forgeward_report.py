@@ -1,5 +1,7 @@
 """Render frozen gate plans and evaluated reports as plain text."""
 
+from datetime import datetime, timezone
+
 
 STANDARD_WARNING = "The vulnerability review is missing. Run /forgeward:gate --full ASAP."
 STANDARD_SCOPE = "The standard profile leaves vulnerability review pending."
@@ -31,6 +33,43 @@ def _scope(plan, plan_id, *, include_repository):
         f"Head — {_display(plan['head'])}",
         f"Profile — {_display(plan['profile'])}",
     ])
+    return lines
+
+
+def _utc(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _launch_count(plan):
+    reused = sum(d["action"] == "reuse" for d in plan["reuse"]["decisions"].values())
+    total = len(plan["required"])
+    return f"Launch {total - reused} of {total} required reviewers; reuse {reused}."
+
+
+def _reuse(plan):
+    """The previous run, the delta since it, and each reviewer's run or reuse decision."""
+    inputs = plan["reuse"]["inputs"]
+    previous = inputs["previous"]
+    if previous is None:
+        lines = ["Previous run — none"]
+    else:
+        lines = [
+            f"Previous run — {_display(previous['run_id'])}",
+            f"- Head — {_display(previous['head'])}",
+            f"- Finished — {_utc(previous['finished_at'])}",
+            f"- Report — {_display(previous['report_sha256'])}",
+        ]
+    if inputs["refusal"] is not None:
+        lines.append(f"- Reuse refused — {_display(inputs['refusal'])}")
+    if inputs["delta"]:
+        lines.extend(["", "Changes since the previous review"])
+        lines.extend(f"- {_display(e['path'])} — {_display(e['class'])}" for e in inputs["delta"])
+    elif previous is not None and inputs["refusal"] is None:
+        lines.extend(["", "Changes since the previous review — none"])
+    lines.extend(["", "Run or reuse"])
+    for reviewer, decision in sorted(plan["reuse"]["decisions"].items()):
+        lines.append(f"- {_display(reviewer)} — {decision['action']} — {_display(decision['reason'])}")
+    lines.append(_launch_count(plan))
     return lines
 
 
@@ -92,6 +131,8 @@ def preflight(plan, plan_id):
         lines.append(WAIT_FOR_CAPABILITY)
     elif achievable == "unknown":
         lines.append("Reviewer calls may leave mandatory coverage missing until capabilities are confirmed.")
+    if plan.get("reuse"):
+        lines.extend([""] + _reuse(plan))
     if plan["profile"] == "standard":
         lines.extend(["", STANDARD_SCOPE])
     return "\n".join(lines)
@@ -119,7 +160,11 @@ def _reviewer_coverage(reviewers, required):
         reviewer = result["reviewer"]
         reported.add(reviewer)
         title = f"- {_display(reviewer)} — {_display(result['state'])}"
-        if result["agent_id"] is not None:
+        origin = result.get("reused")
+        if origin is not None:
+            title += (f", reused from run {_display(origin['run_id'])} at {_display(origin['head'][:12])},"
+                      f" reviewed {_utc(origin['reviewed_at'])}, agent {_display(str(result['agent_id']))}")
+        elif result["agent_id"] is not None:
             title += f" (agent {_display(result['agent_id'])})"
         lines.append(title)
         verdict = result.get("verdict")
@@ -166,6 +211,19 @@ def render(report):
         remaining = sorted(set(required) - set(passed))
         if remaining:
             lines.append("Without a complete pass — " + _coverage(remaining))
+        if plan.get("reuse"):
+            # Count what ran, not what the plan meant to run: a denial or a cancel launches fewer.
+            # Each reviewer once, from its reply or, kept evidence permitting, its receipt.
+            reused = {row["reviewer"] for row in reviewers if "reused" in row}
+            launched = {row["reviewer"] for row in reviewers if row["agent_id"] is not None}
+            evidence = report.get("evidence")
+            kept = isinstance(evidence, dict) and isinstance(evidence.get("receipts"), dict)
+            if kept:
+                launched.update(name for name in evidence["receipts"] if name in required)
+            # Withheld evidence drops the receipts of reviewers that never replied.
+            bound = "" if kept else "at least "
+            lines.append(f"Launched {bound}{len(launched - reused)} of {len(required)} required"
+                         f" reviewers; reused {len(reused)}.")
     if marker == "STANDARD_PASS":
         lines.extend(["", STANDARD_WARNING])
     elif plan is not None and plan["profile"] == "standard":

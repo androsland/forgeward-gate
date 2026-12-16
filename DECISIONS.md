@@ -5,6 +5,71 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — reruns reuse earlier passes only through a per-branch ledger, one hop, within 24 hours
+
+**Date:** 2026-12-16 · **Version:** 0.43.0 (unreleased)
+
+A small fix after a failed gate used to relaunch every reviewer against the full
+branch diff, so one targeted FAIL on a CI change cost a dozen reviews. 0.43.0
+reverses a stated invariant of `docs/gate-evidence.md` ("No findings, receipts or
+positive votes cross runs"), so the bounds are written down here. The full design is
+`docs/incremental-reruns-design.md`.
+
+- **Coverage and validity are computed from two different diffs.** The full
+  `base...HEAD` diff still decides which reviewers and coverage IDs are required. The
+  delta from the previous reviewed head only decides which earlier complete passes
+  stay valid. A delta never removes a requirement.
+- **The trust anchor is the engine's own per-branch ledger, not the report.** A
+  report file and a digest the caller supplies are both caller data. The ledger sits
+  beside the run files and markers in the Git common directory. Preflight marks it
+  `started` and finish marks it `finished`. Only the latest finished run on the branch
+  can be a source. That makes it impossible to pick an older, more favourable report
+  over a newer failing one, or to skip past an interrupted run.
+- **The threat model is unchanged, and that is deliberate.** Anything that can write
+  the Git common directory as the user can already forge a run file and a marker. The
+  ledger defends against stale, altered, foreign and cherry-picked reports and against
+  a reviewer's write during a run. It is not a defence against the user.
+- **Reuse is one hop, and age counts from the original review.** A result reused once
+  is never reused again, so a chain cannot carry a pass forward indefinitely. The
+  24-hour limit bounds everything the delta cannot see: new advisories, dependencies
+  resolved without a lockfile change, upstream services.
+- **Impact classes narrow only where a tool fixes the file's role by its location.**
+  "File extensions alone are insufficient" was the requirement, and an extension is
+  used here only to widen impact. CI workflows, CODEOWNERS, test files in test
+  directories outside served directories, and root documentation are the only narrow
+  classes. Any other path means a full run. Each exclusion is argued in the design's
+  table.
+- **Accepted blind spot:** a CI workflow change that alters how a public site is built
+  or deployed leaves seo and accessibility reusable. The acceptance case asked for
+  exactly that reuse on a workflow-only fix. The skill tells the orchestrator to run
+  `--fresh` when a branch changes deployment; the host cannot judge it.
+- **The guard does not watch the ledger.** The workspace snapshot is taken before
+  preflight writes `started`, so watching the ledger would flag the gate's own write.
+  Finish checks this branch's entry byte-for-byte instead. Other branches' entries go
+  unchecked by a run, just as other branches' markers do.
+- **Callers that pass neither flag get byte-identical plans and reports.** The plan
+  carries `reuse` only when `--previous` or `--fresh` was given, and only reused rows
+  carry `reused`. That is what keeps 0.42.x reports verifying, and it is pinned by a
+  test.
+- **Twelve reuse guards are mutation-checked, at `78b5516`.** Each mutation was
+  applied to a scratch copy of the tree, asserted to apply exactly once, and run
+  against the tests named here. All twelve reddened their tests:
+  - ledger digest: test_06 and test_14;
+  - started/finished state: test_15;
+  - one hop: test_12;
+  - 24-hour limit: test_09;
+  - ancestry: test_08;
+  - unknown delta, live check alone and with the pure check: test_02, test_03 and
+    test_22;
+  - test class widened to seo: test_01;
+  - finish re-verification: test_13 and test_17;
+  - reused row accounted against the new plan id: test_01 and test_16b;
+  - `closing_run_id` acceptance: test_01 and test_26;
+  - per-entry re-accounting of `reusable`: test_05b.
+
+  This is a snapshot. A guard added later carries no such record until someone
+  mutates it.
+
 ## DECISION — the reviewer-output screen stays strict; reviewers are told its shapes, and a rejection names the check
 
 **Date:** 2026-12-16 · **Version:** 0.42.1 (unreleased)

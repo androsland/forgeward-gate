@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.43.0 — Unreleased
+
+### Added
+
+- **Incremental reruns.** After a gate run that did not pass, the next run
+  launches only the reviewers whose earlier result was missing, failed,
+  incomplete, malformed, stale or newly required, or that the changes since
+  can affect. Earlier complete passes are reused verbatim, marked as reused,
+  with their original run, commit, reviewer and time. The full branch diff
+  still decides which reviewers and coverage the run requires. This is the
+  default in `/forgeward:gate`, `$gate` and the local host. `--fresh` launches
+  every required reviewer, which every run did before 0.43.0.
+- Preflight prints each required reviewer with `run` or `reuse` and the
+  reason. The preflight gives the planned launch count and the report the
+  number that actually ran.
+- The engine keeps a per-branch ledger of started and finished runs in the
+  Git common directory, and trusts a previous report only through it. It
+  never trusts the report file or a digest supplied with it. A stale,
+  altered, foreign or superseded report, or one from an interrupted run,
+  reuses nothing.
+- Reuse is one hop and at most 24 hours old. A changed base, profile, engine,
+  launch setting or repository turns reuse off for the whole run, and so do
+  rewritten history, a dirty checkout and any changed path outside the
+  impact classes.
+- At finish the engine re-checks every reuse decision before it counts a
+  reused result. A marker is never read as evidence and is written only for
+  the exact current base and head.
+- Independent evidence cannot carry a reused result: `assess` refuses a
+  bundle whose evidence holds one, so produce independent evidence for a
+  `--fresh` plan.
+- A reply a client sends for a reviewer the plan reuses still shows in the
+  report, but never counts as that reviewer's pass and is never reused.
+- Two gate runs overlapping on one commit leave the ledger unfinished, so the
+  next run launches every reviewer instead of reusing a superseded result.
+- A gate run on the same commit from another branch, or on the new commit
+  before this branch reached it, supersedes reuse, so an earlier pass does not
+  stand in for that later run's result. Runs by an engine older than 0.43.0
+  record nothing and are not seen.
+- A run that finishes with uncommitted tracked changes backs no reuse, a
+  checkout switched during review never writes another branch's ledger, and a
+  `diff.relative` setting no longer narrows the changed paths.
+
+### Upgrade note
+
+- Reuse never crosses a change to the engine: a changed gate script, rule
+  pack, gate skill or evidence contract means a full run, and a changed
+  rubric reruns that reviewer. An upgrade that changes none of these, a
+  version bump alone included, keeps reuse.
+- The engine still reuses nothing unless preflight is given `--previous`, so
+  plans and reports from callers that pass neither flag are unchanged.
+
 ## 0.42.1 — Unreleased
 
 ### Fixed

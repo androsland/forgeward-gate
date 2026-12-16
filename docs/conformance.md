@@ -60,8 +60,12 @@ spending limits inside your session. Normal account usage still applies.
    Known denials stop dispatch unless you explicitly add `--partial`.
    Partial mode omits only reviewers with denied work. A global launch or
    read denial stops all dispatch. The original plan still requires all
-   selected reviewers. A trusted prior report can be passed as
-   `--previous /absolute/path/report.json` for negative hints.
+   selected reviewers. The host reruns incrementally by default
+   (`--previous last`): it launches only the reviewers the preflight table
+   marks `run`, and the finalizer adds the verified earlier passes it marks
+   `reuse`. `--previous /absolute/path/report.json` names a private copy of
+   the branch's latest finished report, and `--fresh` launches every
+   required reviewer. See *Incremental reruns* in `docs/gate-evidence.md`.
 4. When a review request appears, relay it to the same session. Wait
    for the independent reviewers to finish. Return the exact single-line
    evidence response. Never invent receipts, edit verdicts or submit

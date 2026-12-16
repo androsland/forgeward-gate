@@ -202,6 +202,25 @@ commit that was fixing it — a line number cannot survive its own fix.
   an earlier marker survives it, still bound to its own diff hash and run.
 - **`gc_markers` runs on the marker-write path only.** It is not a scheduled sweep and
   must not become one.
+- **An earlier reviewer result crosses runs only through the branch ledger. It never
+  crosses through a marker, a caller-supplied report or a caller-supplied digest.**
+  `forgeward-gate-ledger/<branch>.json` is written by the engine alone: `started` at
+  preflight, `finished` at finish. Reuse is one hop, at most 24 hours from the
+  original review, and refused for the whole run on any untrusted, foreign,
+  superseded or interrupted source. At finish it is re-verified before anything is
+  inserted. A reused review is accounted against the plan id it was written for and
+  never rewritten. No lock: a run that finds its started entry replaced, or finds after
+  its save that a newer run recorded its id on the same commit, leaves an unfinished
+  entry, so an overlap costs one full rerun and never reuses the outcome it displaced.
+  A client's own reply for a reviewer the plan reuses is never a complete pass. Every
+  preflight records its run id per commit in `forgeward-gate-preflights/`, and any other
+  run on either commit since the previous one, from any branch, supersedes reuse: the
+  run file cannot say that on the same commit, because this run's own revoke replaced it.
+  - **Must not fire on:** a caller that passes neither `--previous` nor `--fresh`. Its
+    plan and report must stay byte-identical, which keeps older reports verifying.
+  - **Cannot see:** a CI workflow change that alters how a public site is deployed,
+    which leaves seo and accessibility reusable. Never narrow an impact class by
+    extension alone (`DECISIONS.md`, 0.43.0).
 - **Version-field neutralization in `normalize_manifest` is per-manifest-path, never
   recursive.** A recursive strip removes `version` from dependency entries too, and the
   hash then stops noticing a dependency bump.
