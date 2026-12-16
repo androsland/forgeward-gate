@@ -5,6 +5,67 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — the reviewer-output screen stays strict; reviewers are told its shapes, and a rejection names the check
+
+**Date:** 2026-12-16 · **Version:** 0.42.1 (unreleased)
+
+A `--full` gate on another repository came back INCOMPLETE with every reviewer
+at PASS. The targeted reviewer's first line read as a class name, a colon and a
+word, which `CREDENTIAL` treats as a credential. The report said only
+`invalid output`, and finding the cause took four steps. On 2026-12-16 two further
+traps cost reruns the same way: 2 of 26 replies put a blank line between the
+`FORGEWARD` line and the verdict, and 1 of 35 handed back a summary while its
+report sat in earlier text.
+
+**`CREDENTIAL` and `EMAIL` keep exactly their strictness.** A false positive costs
+a rerun. A false negative stores a credential in a retained report. Every
+narrowing considered (requiring a digit or a symbol in the value, a minimum
+length) lets a real secret such as a dictionary-word password through. Five
+ordinary sentences stay rejected, pinned in `test/gate-parity-test.py` as accepted
+false positives. The remedy is upstream: the verdict format tells every reviewer
+the shapes in plain words (`skills/gate/SKILL.md` Step 2b,
+`docs/gate-evidence.md`). It never copies the patterns. They already exist twice
+(TODOS, "The ten credential patterns exist twice").
+
+**A rejection names the check and the 1-based line, never the match.** `screen()`
+sits beside `safe_text()` and is now the only implementation of it, so the
+diagnostic cannot disagree with the decision. It reports the first failing check
+in `safe_text`'s order. Statement fields name the line within the field. Lines are
+counted by `str.splitlines()`, the same lines `returned()` reads. Other inputs
+keep their bare `invalid <label>`. **Non-goals:** the instruction cannot stop a
+reviewer that ignores it, and the named check is the backstop for that. Neither
+can see a credential shape the patterns do not know.
+
+**Whitespace-only lines around the final pair are ignored.** They carry no
+content, so rejecting them binds nothing tighter. The retained tail is still
+exactly the statement line and the verdict line.
+
+**One fixed re-send, weighed as gate code and kept.** When a final reply carries
+neither a `FORGEWARD` line nor a verdict line, the orchestrator may send that same
+recorded agent id one verbatim message (Step 2c). The answer is accounted as it
+stands. What bounds it:
+- The trigger is mechanical, so a reply that already holds a FAIL never qualifies.
+- The text is fixed, so it names no finding and no verdict.
+- The message forbids new review and lets an unfinished reviewer say it has no
+  report rather than write one.
+- The answer is never combined with the first reply and never followed by a
+  second request.
+
+It adds no trust the gate did not already place in the orchestrator, which
+relays every reply unverified. **Non-goal:** the re-send is disclosed in the
+session's Step 3 report only. `report.json` cannot record it. A reason on a
+returned row withholds credit, and a new evidence field is a schema change.
+
+**Measured at the hold point.** A 0.42.0 report holding the bare
+`invalid output` already failed 0.42.0's own `verify` ("report disagrees with
+recomputed evidence", exit 2). The engine stores `evidence: null` for a
+malformed submission, so it never had anything to replay. The branch's `verify`
+refuses it identically, and 0.42.0 PASS reports still verify. The targeted
+rubric edit does change one thing. A 0.42.0 report whose plan required
+`targeted` stops verifying under 0.42.1 ("incompatible plan or rubric version").
+That is the documented contract, since `verify` uses the installed rubric bytes,
+and any rubric edit does the same.
+
 ## DECISION — keep provider sessions under operator control
 
 **Date:** 2026-12-16 · **Version:** 0.42.0 (unreleased)

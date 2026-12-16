@@ -2150,6 +2150,20 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   file is executable behaviour and gets its own PR. (gate testing-reviewer, 2026-08-27)
   **Priority:** P2
 
+## Gate — evidence engine
+
+- **`launch_receipt` compares a receipt's `model` with the plan's by exact string, so a
+  full model ID and its alias read as a conflict.** `scripts/forgeward_policy.py` treats any
+  non-null receipt `model` that differs from `requested["model"]` as
+  `conflicting launch model`, accounts the reviewer `errored`, and the run decides ERROR.
+  Claude Code launch receipts reported no model on the 2026-12-16 runs, so the gate records
+  `null` and the comparison never fires there today. A client that recorded the
+  transcript's full ID (`claude-sonnet-5-5`) against the plan's `sonnet` alias would get a
+  false ERROR on every reviewer. Recorded, not fixed: no current client produces that
+  shape. Fix it before one does, at one place that maps aliases to IDs; a looser string
+  comparison would accept a model the plan never named. (reviewer-output screen,
+  2026-12-16) **Priority:** P3
+
 ## Enforcement boundary
 
 - **The local gate is strong, not indestructible, and this is by design.**

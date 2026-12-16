@@ -208,7 +208,10 @@ given, say so in one sentence and pass:
 Return this; do not write files — the caller writes the report.
 
 Open with one line naming the classes you reviewed, and for each one whether the gate named
-it or you found it: `Classes: money (named), secret (found)`. When none of the four applies,
+it or you found it: `Classes: money (named), secret (found)`. State a class you rule out in a
+sentence (`The money and secret classes do not apply.`), never as a class name followed by a
+colon: the gate's credential screen reads `secret:` and the word after it as a credential
+and voids your whole reply. When none of the four applies,
 the one-sentence report below is the whole report.
 
 For each finding:
