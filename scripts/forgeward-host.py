@@ -98,14 +98,21 @@ def unstarted(name, reason):
 
 def launched(plan):
     """The required reviewers the plan decides to run. A reused result is never relaunched."""
-    reused = policy.reused_names(plan)
+    reused = policy.reused_names(plan) | policy.skipped_names(plan)
     return {name: ids for name, ids in plan["required"].items() if name not in reused}
+
+
+def skipped_reviews(plan):
+    """The not-started rows of a reviewer the plan knows is unavailable, with the plan's reason."""
+    return [unstarted(name, plan["conditional"][name]["reason"])
+            for name in sorted(policy.skipped_names(plan))]
 
 
 def undispatched(plan, outcome, reason):
     return gate.encoded(dict(schema=policy.SCHEMA, plan_id=policy.digest(plan),
                              outcome=outcome, reason=reason, receipts={}, reviews=[
-                                 unstarted(name, reason) for name in launched(plan)]))
+                                 unstarted(name, reason) for name in launched(plan)] +
+                             skipped_reviews(plan)))
 
 
 def collect(args, baseline, scope, runtime, operator, partial):
@@ -132,9 +139,12 @@ def collect(args, baseline, scope, runtime, operator, partial):
         return undispatched(plan, *stopped), None
     if plan["requested"]["model"] is None:
         return undispatched(plan, "launch-failed", request["selection"]), None
-    denied = {k for k, v in plan["capabilities"].items() if v["state"] == "unavailable"}
+    # A skipped reviewer's denial is the plan's own record, and the fallback covers it.
+    denied = {k for k, v in plan["capabilities"].items() if v["state"] == "unavailable"
+              and not (k in policy.skipped_names(plan))}
     launch = launched(plan)
     if not launch:
+        args._skipped_reviews = skipped_reviews(plan)
         # Everything is reused. The engine inserts and re-verifies those results itself.
         return gate.encoded(dict(schema=policy.SCHEMA, plan_id=args.plan_id, outcome="finished",
                                  reason="", receipts={}, reviews=[])), None
@@ -149,7 +159,7 @@ def collect(args, baseline, scope, runtime, operator, partial):
     if status:
         # Keep valid, plan-bound findings for diagnosis even on a failed transport.
         error = "{} review exchange failed. Reviewer stops unconfirmed.".format(runtime)
-    args._skipped_reviews = []
+    args._skipped_reviews = skipped_reviews(plan)
     for name in sorted(set(launch) - set(required)):
         missing = denied.intersection(plan["required"][name])
         reason = "Unavailable — " + ", ".join(sorted(missing))
@@ -157,7 +167,7 @@ def collect(args, baseline, scope, runtime, operator, partial):
     return raw, error
 
 
-def run(runtime, profile="standard", previous=None, reviewers=None, partial=False, fresh=False):
+def run(runtime, profile="auto", previous=None, reviewers=None, partial=False, fresh=False):
     require(runtime == "codex" or reviewers is None, "reviewer overrides require Codex")
     require(not (fresh and previous), "--fresh and --previous are mutually exclusive")
     operator = policy._codex.read_policy(reviewers if reviewers is not None else "{}")
@@ -184,16 +194,21 @@ def run(runtime, profile="standard", previous=None, reviewers=None, partial=Fals
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("runtime", choices=("codex", "claude"))
-    parser.add_argument("--profile", choices=("standard", "full"), action="append")
+    parser.add_argument("--profile", choices=("auto", "standard", "full"), action="append",
+                        help="auto (default) runs the vulnerability review and falls back to "
+                             "STANDARD_PASS only on a structured refusal; standard skips it; "
+                             "full requires it")
     origin = parser.add_mutually_exclusive_group()
-    origin.add_argument("--previous", default="last", metavar="PATH|last")
-    origin.add_argument("--fresh", action="store_true")
+    origin.add_argument("--previous", default="last", metavar="PATH|last",
+                        help="reuse unaffected passes from a report path, or from the branch's "
+                             "latest finished run (last, the default)")
+    origin.add_argument("--fresh", action="store_true", help="reuse nothing and review everything")
     parser.add_argument("--reviewers", help="explicit Codex model policy as JSON")
     parser.add_argument("--partial", action="store_true", help="review permitted axes despite known gaps")
     args = parser.parse_args()
     if args.profile and len(args.profile) != 1:
         parser.error("select the gate profile exactly once")
-    args.profile = args.profile[0] if args.profile else "standard"
+    args.profile = args.profile[0] if args.profile else "auto"
     if args.fresh:
         args.previous = None
     try:

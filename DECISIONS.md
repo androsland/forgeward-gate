@@ -5,6 +5,55 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — `auto` is the default gate profile: security runs unless it is known unavailable or refuses in a structured form
+
+**Date:** 2026-12-16 · **Version:** 0.44.0 (unreleased)
+
+Settled design; the plan and its reasoning are `docs/auto-profile-design.md`. 0.35.0
+made the vulnerability review opt-in only so that an environment that cannot do it
+would not block work. Auto keeps that and runs the review everywhere else.
+
+- **Three profiles.** `auto` (default) requires the full set; `--standard` and
+  `--full` keep their 0.43.0 plans and reports byte for byte
+  (`test/gate-auto-test.py` compares them with the engine at `11209ed`), except a
+  `--full` plan after a carried security denial, which no longer honours it.
+- **The fallback needs the reviewer's own statement.** Only an auto plan carries
+  `conditional.security`, part of `PLAN_ID`. A `STANDARD_PASS` fallback is credited
+  only for a reply in the existing no-verdict shape whose optional `denied` array
+  names `security`, with a nonempty client reason, a limitation, `security` left out of
+  `completed` and no Critical or High finding; or for a plan-recorded skip. A
+  client's `unavailable` label alone earns nothing, because under auto it would
+  otherwise turn a mislabelled unfinished review into a pass.
+- **An uncredited security reply never ends UNAVAILABLE under auto.** It is INCOMPLETE
+  (or ERROR, FAIL). Any other unavailable reviewer still gives UNAVAILABLE. This follows
+  the plan's decision table and test 4, over the looser "decided exactly as under
+  `--full`" wording of its decision 3.
+- **Carried denials.** `--previous` hints carry a security denial only from a row the
+  recording run could have credited (`creditable_refusal`: the refusal shape, a launch
+  of that run, not reused, and exactly one nonempty client reason beside the engine's two
+  notes), or from a recorded observation; only to an auto run; and only when runtime and
+  requested model match the run that recorded it. `--full` never honours one: it is the
+  retry. Under auto a carried denial earns a `STANDARD_PASS` without a launch, so it is
+  a credit rather than a negative hint, and is checked like one (Codex structured review,
+  2026-12-16).
+- **The fallback filters only what the security rows produced.** Diagnostics the
+  evidence envelope itself carries, such as a nonempty run reason, are never dropped
+  with the credited row's messages, whatever their prefix.
+- **Observation takes the tier from the report.** `observe(plan, security)` needs the
+  recomputed report's security outcome for an auto plan and requires the marker's
+  advisory field to match it; the marker never decides its own tier.
+- **Marker.** Schema stays 6. The advisory `security` field is `passed` with `PASS`;
+  with `STANDARD_PASS` it is `not-requested`, `known-unavailable` or `refused`. A
+  fallback marker's `fired` leaves out `security`. The hooks only cross-check it, in
+  both byte-identical copies; an absent field is a pre-0.44 marker. An explicit empty
+  string reads as absent, because the hooks' shared reader cannot tell the two apart.
+- **Maintainer rulings, 2026-12-16.** (1) Build as planned, as 0.44.0. (2) One re-send for
+  every reviewer: the 0.42.1 message stays word for word and auto adds no
+  security-specific one, so an unstructured refusal is INCOMPLETE, never a fallback.
+- **Cannot see.** A security reviewer that does a shallow review instead of refusing
+  earns PASS; one that states `denied` for a review it did not finish earns
+  `STANDARD_PASS`, never more than the standard default.
+
 ## DECISION — reruns reuse earlier passes only through a per-branch ledger, one hop, within 24 hours
 
 **Date:** 2026-12-16 · **Version:** 0.43.0 (unreleased)
@@ -29,6 +78,14 @@ positive votes cross runs"), so the bounds are written down here. The full desig
   the Git common directory as the user can already forge a run file and a marker. The
   ledger defends against stale, altered, foreign and cherry-picked reports and against
   a reviewer's write during a run. It is not a defence against the user.
+- **Every file holding reviewer output is already private; the directory names are
+  not secret.** `save` writes through `tempfile.NamedTemporaryFile`, which creates
+  0600 files, and the `xb` copies (`plan.json`, `ledger.json`, `previous.json`) sit
+  in a run directory `mktemp -d` makes 0700. Measured on the run that gated
+  `c4b5fcc`: run directory 0700, `report.json` and `preflight.txt` 0600, `plan.json`
+  0644 inside it. The ledger and preflight directories take the umask, so they list
+  branch names and commit ids, which `.git/refs` lists already. This answers a Low
+  the privacy reviewer raised on that run (gate review, 2026-12-16).
 - **Reuse is one hop, and age counts from the original review.** A result reused once
   is never reused again, so a chain cannot carry a pass forward indefinitely. The
   24-hour limit bounds everything the delta cannot see: new advisories, dependencies

@@ -42,6 +42,7 @@ EMAIL = re.compile(r"\b[A-Z0-9_.%+-]{1,64}@"
 # constants implement and why each exclusion holds.
 REUSE_TTL_SECONDS = 86400
 FRESH = "fresh run requested"
+HISTORICAL = "schema plan plan_id evidence workspace evidence_decision decision reviewers reasons marker authorized"
 REVIEWERS = ("compliance", "security", "maintainability", "testing") + CONDITIONAL
 # Each impact class names the reviewers a path of that class cannot affect.
 CI_WORKFLOW = frozenset({"accessibility", "seo"})
@@ -178,7 +179,7 @@ def check_scope(scope):
         require(OID.fullmatch(string(scope[key], key)) and
                 len(scope[key]) == len(scope["base"]), "invalid " + key)
     require(SHA256.fullmatch(string(scope["snapshot"], "snapshot")), "invalid snapshot")
-    require(scope["profile"] in ("standard", "full"), "unknown profile")
+    require(scope["profile"] in ("auto", "standard", "full"), "unknown profile")
 
 
 def requirements(request, profile):
@@ -190,7 +191,7 @@ def requirements(request, profile):
     for key in ("code", "tests"):
         require(request[key] in ("yes", "no", "unknown"), "invalid " + key)
     names = {"compliance"} | (set(CONDITIONAL) - set(skip))
-    if profile == "full":
+    if profile in ("full", "auto"):
         names.add("security")
     if request["code"] != "no":
         names.add("maintainability")
@@ -313,12 +314,17 @@ def reuse_decisions(plan, inputs):
     """Derive each required reviewer's run or reuse decision from recorded inputs."""
     required = plan["required"]
     refusal = inputs["refusal"] or plan_refusal(plan, inputs)
+    skipped = skipped_names(plan)
+    # A known-unavailable reviewer is neither run nor reused.
+    decisions = {name: dict(action="skip", reason=plan["conditional"][name]["reason"]) for name in skipped}
     if refusal:
-        return {name: dict(action="run", reason=refusal) for name in required}
+        return dict({name: dict(action="run", reason=refusal) for name in required if name not in skipped},
+                    **decisions)
     rows = inputs["previous"]["rows"]
     delta = inputs["delta"]
-    decisions = {}
     for name, checks in required.items():
+        if name in skipped:
+            continue
         row = rows.get(name)
         states = {key: plan["capabilities"][key]["state"] for key in checks + ["launch", "read"]}
         hit = next((e for e in delta if name not in IMPACT[e["class"]]), None)
@@ -352,6 +358,64 @@ def reused_names(plan):
     if not reuse:
         return set()
     return {name for name, d in reuse["decisions"].items() if d["action"] == "reuse"}
+
+
+SECURITY_STATUSES = ("passed", "refused", "known-unavailable")
+# The fixed statement an auto plan carries when security is not known unavailable.
+SECURITY_LAUNCH = "Not known unavailable"
+
+
+def security_conditional(plan):
+    """Auto's recorded security decision, or None for a standard or full plan."""
+    conditional = plan.get("conditional")
+    return conditional["security"] if isinstance(conditional, dict) else None
+
+
+def skipped_names(plan):
+    """The required reviewers an auto plan does not launch because they are known unavailable."""
+    conditional = security_conditional(plan)
+    return {"security"} if conditional and conditional["preflight"] == "skip" else set()
+
+
+def report_fields(plan):
+    """The exact top-level fields a historical report of this plan carries."""
+    return (HISTORICAL + (" reusable" if plan.get("reuse") is not None else "") +
+            (" security" if plan["profile"] == "auto" else ""))
+
+
+def named_denied(row):
+    """Whether the reviewer's own statement names a denied security capability."""
+    return "security" in row.get("denied", ())
+
+
+def refusal_row(row):
+    """A security row that is the structured refusal shape, whatever the plan.
+
+    The reviewer's reply ended unavailable with no verdict, left security out of
+    completed, named it in denied, kept at least one limitation and found no
+    Critical or High finding. It says nothing about the plan or the client's label.
+    """
+    return (row["state"] == "unavailable" and row["verdict"] is None and named_denied(row) and
+            "security" not in row["completed"] and bool(row["limitations"]) and
+            not any(f["severity"] in BLOCKING for f in row["findings"]))
+
+
+# The two notes the engine itself adds to a refused security row.
+REFUSAL_NOTES = ("mandatory capability unavailable", "missing coverage security")
+
+
+def creditable_refusal(row):
+    """A refusal row the fallback may credit, judged from the row alone.
+
+    The refusal shape, launched by its own run, with exactly one nonempty reason of
+    the client's beside the engine's two notes. Any other diagnostic on the row, such
+    as a failed screen or a duplicate agent id, disqualifies it. The credit and the
+    carry to a later run both use it, so a denial the run could not credit never
+    reaches a later plan.
+    """
+    stated = [m for m in row["reasons"] if m not in REFUSAL_NOTES]
+    return (refusal_row(row) and row["agent_id"] is not None and "reused" not in row and
+            len(stated) == 1 and bool(stated[0].strip()))
 
 
 def make_plan(scope, request, rubrics, reuse_inputs=None):
@@ -389,10 +453,18 @@ def make_plan(scope, request, rubrics, reuse_inputs=None):
         capabilities[key] = observation
     if model is None:
         capabilities["launch"] = dict(state="unavailable", reason=request["selection"])
-    states = [v["state"] for v in capabilities.values()]
+    auto = scope["profile"] == "auto"
+    # Auto's fallback covers a security denial, so it never makes coverage unachievable.
+    states = [v["state"] for k, v in capabilities.items() if not (auto and k == "security")]
     achievable = "no" if "unavailable" in states else "unknown" if "unknown" in states else "yes"
     plan = dict(scope, schema=SCHEMA, policy=POLICY, request=request, requested=requested,
                 required=required, rubrics=versions, capabilities=capabilities, achievable=achievable)
+    if auto:
+        # Only auto plans carry the key, so a standard or full plan stays byte-identical.
+        known = capabilities["security"]
+        plan["conditional"] = dict(security=(
+            dict(preflight="skip", reason=known["reason"]) if known["state"] == "unavailable"
+            else dict(preflight="launch", reason=SECURITY_LAUNCH)))
     if reuse_inputs is not None:
         # A plan without reuse inputs stays byte-identical to a 0.42 plan.
         check_reuse(reuse_inputs)
@@ -438,7 +510,8 @@ def returned(row, output, plan_id, checks):
                 except ValueError as exc:
                     malformed = True
                     row["reasons"].append(str(exc))
-            fields(statement, "plan_id reviewer completed limitations findings", "review")
+            fields(statement, "plan_id reviewer completed limitations findings" +
+                   (" denied" if "denied" in statement else ""), "review")
         except ValueError as exc:
             if len(statements) == 1:
                 raise
@@ -449,6 +522,11 @@ def returned(row, output, plan_id, checks):
     completed = strings(statement["completed"], "completed coverage", field=True)
     require(set(completed) <= set(checks), "unexpected coverage")
     row["completed"] = completed
+    if "denied" in statement:
+        # Optional for every reviewer. Only an auto plan's security row ever reads it.
+        denied = strings(statement["denied"], "denied coverage", field=True)
+        require(set(denied) <= set(checks) | {"launch", "read"}, "unexpected denied coverage")
+        row["denied"] = denied
     missing = sorted(set(checks) - set(completed))
     if missing:
         row["reasons"].append("missing coverage " + ", ".join(missing))
@@ -576,6 +654,45 @@ def check_reusable(plan, plan_id, reusable, reviewers):
                 "reusable result disagrees with its row")
 
 
+def marker_tier(plan, security=None):
+    """The writer's profile argument and the credited security status for a passing run."""
+    if plan["profile"] != "auto":
+        return plan["profile"], None
+    status = security["status"] if isinstance(security, dict) else None
+    require(status in SECURITY_STATUSES, "no credited security result")
+    return ("full" if status == "passed" else "standard"), status
+
+
+def security_outcome(plan, rows, sources, counts, outputs):
+    """How an auto plan's security review ended: passed, refused, known-unavailable or None.
+
+    A credit needs the reviewer's own statement (refused) or the plan's own recorded
+    skip (known-unavailable). The client's state label alone never earns one.
+    """
+    mine = [row for row in rows if row["reviewer"] == "security"]
+    none = dict(status=None, reason="Security review not credited")
+    if len(mine) != 1 or len(sources["security"]) != 1:
+        return none
+    row = mine[0]
+    review = sources["security"][0][1]
+    reason = review.get("reason") if isinstance(review, dict) else None
+    reason = reason if isinstance(reason, str) else ""
+    conditional = plan["conditional"]["security"]
+    if row["complete_pass"]:
+        return dict(status="passed", reason="Security review passed")
+    if row["findings"] and any(f["severity"] in BLOCKING for f in row["findings"]):
+        return none
+    if conditional["preflight"] == "skip":
+        if (row["state"] == "not-started" and row["agent_id"] is None and not row["findings"] and
+                reason == conditional["reason"] and row["reasons"] == ["not-started — " + reason]):
+            return dict(status="known-unavailable", reason=reason)
+        return none
+    if (creditable_refusal(row) and set(row["reasons"]) <= set(REFUSAL_NOTES) | {reason} and
+            counts[row["agent_id"]] == 1 and outputs.get("security") is not None):
+        return dict(status="refused", reason=reason)
+    return none
+
+
 def evaluate(plan, evidence, workspace="unchecked"):
     """Evaluate validated plan inputs. Only the local finalizer can authorize."""
     validate_plan(plan, plan["rubrics"])
@@ -687,6 +804,8 @@ def evaluate(plan, evidence, workspace="unchecked"):
                 receipt_reasons.append(str(exc))
             reasons.extend(name + " — " + msg for msg in receipt_reasons)
 
+    # Everything above is the envelope's own diagnostics. The auto fallback below never filters them.
+    envelope = len(reasons)
     rows = []
     agents = set()
     blockers = []
@@ -746,6 +865,20 @@ def evaluate(plan, evidence, workspace="unchecked"):
             # A reviewer the plan reuses passes only through its verified reused result.
             (name not in reusable or "reused" in row)
         )
+    security = None
+    covered = False
+    if plan["profile"] == "auto":
+        security = security_outcome(plan, rows, sources, counts, outputs)
+        covered = security["status"] in ("refused", "known-unavailable")
+        mine = ("security unavailable — ", "security — ")
+        if covered:
+            # The fallback covers a denial it credits, so none of its messages is a reason.
+            unavailable = [m for m in unavailable if not m.startswith(mine)]
+            reasons = reasons[:envelope] + [m for m in reasons[envelope:] if not m.startswith(mine)]
+        else:
+            # A security result that earns no credit is never UNAVAILABLE under auto.
+            reasons = [m for m in unavailable if m.startswith(mine)] + reasons
+            unavailable = [m for m in unavailable if not m.startswith(mine)]
     if errors:
         decision = "ERROR"
     elif outcome == "cancelled":
@@ -754,8 +887,13 @@ def evaluate(plan, evidence, workspace="unchecked"):
         decision = "FAIL"
     elif unavailable:
         decision = "UNAVAILABLE"
-    elif reasons or not all(row["complete_pass"] for row in rows):
+    elif reasons or not all(row["complete_pass"] for row in rows
+                            if not (covered and row["reviewer"] == "security")):
         decision = "INCOMPLETE"
+    elif covered:
+        decision = "PASS"
+        reasons.append("All required reviewers except security passed with complete coverage. "
+                       "The vulnerability review could not run here.")
     else:
         decision = "PASS"
         reasons.append("All required reviewers passed with complete coverage")
@@ -764,6 +902,8 @@ def evaluate(plan, evidence, workspace="unchecked"):
                       dict(item, output=outputs[item["reviewer"]]) for item in evidence["reviews"]]),
                   decision=decision, evidence_decision=decision, reviewers=rows,
                   reasons=errors + blockers + unavailable + reasons, authorized=False, marker=None)
+    if security is not None:
+        result["security"] = security
     if plan.get("reuse") is not None:
         # The only reuse source. Kept even when one malformed reply nulls the evidence,
         # and holds only retained complete passes, so rejected text never reaches it.

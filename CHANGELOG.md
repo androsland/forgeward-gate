@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.44.0 — Unreleased
+
+### Added
+
+- **`auto`, the new default gate profile.** It requires the same reviewers as
+  `--full` and runs the vulnerability review by default. Where the security
+  reviewer passes, one run earns `PASS`. Where it refuses in the structured form
+  (its own statement names the denied capability), or is already known
+  unavailable, the run earns `STANDARD_PASS` instead of being stopped. A fallback
+  covers security only: any other unavailable reviewer still gives UNAVAILABLE,
+  a Critical or High finding still fails, and any other malformed or unstructured
+  security reply is INCOMPLETE. `--auto` is accepted in `/forgeward:gate`,
+  `$gate` and the host's `--profile`, which now defaults to `auto`.
+- A known security denial is recorded in the plan (`conditional.security`) and
+  security is not launched. It comes from a session or operator restriction, or from
+  an earlier refusal carried by `--previous last`, which is honoured only when
+  the runtime and the model match the run that recorded it, and only from a refusal
+  the run that recorded it could have credited. `--full` never honours one and always
+  launches.
+- The reviewer's FORGEWARD statement may carry an optional `denied` array.
+  It changes nothing for any reviewer except an auto plan's security.
+- The marker stays schema 6 and gains the advisory field `security`
+  (`passed`, `not-requested`, `known-unavailable` or `refused`). The writer takes
+  it as an optional seventh argument. Both hooks only check it for consistency
+  with `result`, and read an absent field as a pre-0.44 marker.
+- Reminders say which case happened: missing review (as before), or could not run
+  here (refused on this run, or known unavailable).
+- `live-test/conformance.py` accepts `--profile auto`. A sample that fell back is measured over
+  the reviewers the run credited, and `matrix` accepts it: a refusal keeps its receipt, and only a
+  review known unavailable at preflight may lack one.
+- The local host's reviewer prompt offers the optional `denied` field and, when the
+  profile is auto, labels the security reviewer `unavailable` only when its own
+  statement names `security` in `denied`, so the fallback works through the host as
+  through the skill. Labels under an explicit `--standard` or `--full` are unchanged.
+- The preflight report says `Vulnerability review — reused` when an incremental rerun
+  reuses the security review.
+
+### Changed
+
+- The default profile is `auto` where it was `standard`. An explicit `--standard`
+  or `--full` keeps its 0.43.0 plans and reports byte for byte
+  (`test/gate-auto-test.py` compares them with the engine at commit `11209ed`), with
+  one exception, below.
+- The local host's `--help` now describes the three profiles, `--previous`'s
+  `last` default and `--fresh`, so a caller who passes no flag can see both
+  defaults without reading the changelog.
+- `--full` no longer honours a security denial carried from an earlier report, so its
+  plan after a refusal differs from 0.43.0's: it launches security instead of planning
+  it unavailable.
+- Observing an auto run's marker (`forgeward_assurance.py` and the live conformance
+  check) takes the tier from the recomputed report's security outcome and requires the
+  marker's `security` field to name the same status.
+
 ## 0.43.0 — Unreleased
 
 ### Added

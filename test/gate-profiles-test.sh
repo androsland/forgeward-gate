@@ -188,4 +188,87 @@ if [[ "$RC" -ne 1 || "$ERR" != *'PUSH BLOCKED'*feature* ]] || ! notice "$ERR"; t
   fail 'a standard receipt does not authorize an ungated ref in the same push'
 fi
 
+# The auto profile's fallback markers (0.44.0): the writer's optional seventh argument, the
+# marker's advisory field and the two reminders through every hook.
+git checkout -qb fallback "$BASE"
+printf 'fallback\n' >> app.txt
+git commit -qam fallback-change
+point_at_head
+mint_run
+for bad in 'full privacy,security,compliance refused' 'full privacy,security,compliance passed' \
+  'full privacy,security,compliance not-requested' 'standard privacy,compliance passed' \
+  'standard privacy,compliance bogus' 'standard privacy,compliance REFUSED'; do
+  # shellcheck disable=SC2086
+  set -- $bad
+  capture "$WRITE" "$BASE_REF" "$2" "$BASE" "$TIP" "$RUN" "$1" "$3"
+  [ "$RC" -eq 64 ] && [ ! -e "$MARKER" ] && [[ "$ERR" == *usage* ]] || fail "writer refuses a status it cannot take ($bad)"
+done
+capture "$WRITE" "$BASE_REF" privacy,compliance "$BASE" "$TIP" "$RUN" standard ''
+[ "$RC" -eq 64 ] && [ ! -e "$MARKER" ] || fail 'writer refuses an empty status'
+auto_notice() { [[ "$1" == *STANDARD_PASS* && "$1" == *"could not run here ($2)"* && "$1" == *'--full where it can'* \
+  && "$1" != *'is missing'* ]]; }
+for pair in 'refused|refused on this run' 'known-unavailable|known unavailable'; do
+  status="${pair%%|*}"; label="${pair#*|}"
+  capture "$WRITE" "$BASE_REF" privacy,compliance "$BASE" "$TIP" "$RUN" standard "$status"
+  [ "$RC" -eq 0 ] && [[ "$OUT" == *'STANDARD_PASS marker written'* ]] && auto_notice "$ERR" "$label" \
+    || fail "writer reminds for $status"
+  python3 -I -c 'import json, sys
+with open(sys.argv[1]) as f:
+    marker = json.load(f)
+assert [marker["result"], marker["security"], marker["fired"]] == ["STANDARD_PASS", sys.argv[2], "privacy,compliance"]' \
+    "$MARKER" "$status" || fail "persist security=$status"
+  push_check "$REF"
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] && auto_notice "$ERR" "$label" || fail "pre-push reminds for $status"
+  for mode in expansion prompt-submit pretooluse; do
+    case "$mode" in
+      expansion) fields='"hook_event_name":"UserPromptExpansion","command_name":"ship","prompt":"/ship"' ;;
+      prompt-submit) fields='"hook_event_name":"UserPromptSubmit","prompt":"$ship","session_id":"s","turn_id":"t"' ;;
+      pretooluse) fields='"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push"}' ;;
+    esac
+    capture "$CHECK" "$mode" <<< "{\"cwd\":$JSON_CWD,$fields}"
+    [ "$RC" -eq 0 ] && auto_notice "$OUT" "$label" || fail "$mode reminds for $status"
+  done
+done
+capture "$WRITE" "$BASE_REF" privacy,compliance "$BASE" "$TIP" "$RUN" standard
+[ "$RC" -eq 0 ] && [[ "$ERR" == *'is missing. Run /forgeward:gate --full ASAP.'* ]] || fail 'default standard status keeps today reminder'
+python3 -I -c 'import json, sys
+with open(sys.argv[1]) as f:
+    assert json.load(f)["security"] == "not-requested"' "$MARKER" || fail 'default status is not-requested'
+
+# Both hook layers check the field only for consistency with the result.
+set_security() { # a value, or "-" to delete the field
+  python3 -I -c 'import json, sys
+with open(sys.argv[1]) as f:
+    marker = json.load(f)
+if sys.argv[2] == "-":
+    del marker["security"]
+else:
+    marker["security"] = sys.argv[2]
+print(json.dumps(marker))' "$MARKER" "$1" > "$TMP/marker.new" && cp "$TMP/marker.new" "$MARKER"
+}
+for value in passed bogus; do
+  set_security "$value"
+  blocked "a standard receipt with security=$value"
+done
+for value in refused known-unavailable not-requested; do
+  set_security "$value"
+  push_check "$REF"
+  [ "$RC" -eq 0 ] && [ -z "$OUT" ] || fail "pre-push allows a standard receipt with security=$value"
+  [ "$value" != not-requested ] || fast_hooks STANDARD_PASS "a standard receipt with security=$value"
+done
+set_security -
+push_check "$REF"
+[ "$RC" -eq 0 ] && notice "$ERR" || fail 'pre-push allows a standard receipt without the field, with today reminder'
+fast_hooks STANDARD_PASS 'a standard receipt without the field'
+mint_run
+write_profile full privacy,security,compliance PASS
+for value in refused known-unavailable not-requested bogus; do
+  set_security "$value"
+  blocked "a full receipt with security=$value"
+done
+set_security passed
+fast_hooks PASS 'a full receipt with security=passed'
+set_security -
+fast_hooks PASS 'a full receipt without the field'
+
 printf 'ok - standard and full gate profiles across writer, lifecycle hooks and pre-push\n'

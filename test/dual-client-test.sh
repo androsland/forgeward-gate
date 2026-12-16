@@ -186,7 +186,7 @@ has "$description" 'Run the read-only Forgeward gate' \
   && ok "natural language and both command forms lead to the in-session gate; host calls return data only" \
   || nok "AI gate discovery and execution"
 gate_profile="$(sed -n '/^## Select the profile once/,/^## Runtime compatibility/p' "$SKILL_GATE" | flat)"
-has "$gate_profile" 'Use **standard by default**.' \
+has "$gate_profile" 'Use **auto by default**.' \
   && has "$gate_profile" 'An explicit natural-language request for the full Forgeward gate selects `--full`.' \
   && has "$gate_profile" "Reject conflicting profile selections, including conflicts between the operator's wording and flags" \
   && ok "an explicit full request selects the full profile and conflicting flags stop the run" \
@@ -443,13 +443,13 @@ gate_1d="$(sed -n '/^### Step 1d — targeted classes$/,/^## Step 2 — /p' "$SK
 [ "$gate_tbl_rows" -ge 13 ] && has "$gate_tbl" '| `targeted-reviewer` |' \
   && ok "Step 1's table fires targeted-reviewer" \
   || nok "Step 1 table fires targeted-reviewer" "table-rows=$gate_tbl_rows"
-has "$gate_tbl" '| `compliance-reviewer` | **both profiles**' \
-  && has "$gate_tbl" '| `security-reviewer` | **full only**' \
-  && has "$(cat "$SKILL_GATE")" 'Use **standard by default**' \
+has "$gate_tbl" '| `compliance-reviewer` | **every profile**' \
+  && has "$gate_tbl" '| `security-reviewer` | **full and auto**' \
+  && has "$(cat "$SKILL_GATE")" 'Use **auto by default**' \
   && has "$gate_step3" 'The vulnerability review is missing. Run /forgeward:gate --full ASAP.' \
   && has "$gate_step3" 'In Codex, also give the native invocation `$gate --full` for that review.' \
   && has "$(cat "$PLUGIN/agents/compliance-reviewer.md")" 'COMPLIANCE VERDICT: PASS' \
-  && ok "standard requires compliance and a visible reminder, full adds security" \
+  && ok "every profile requires compliance, auto and full add security, and the reminder is visible" \
   || nok "profile routing and final reminder"
 # Derived, never copied: the tests-only exemption bullet must read the same in Step 1d and
 # in the reviewer. Each extraction has a floor so two empty cuts cannot agree.
@@ -756,7 +756,7 @@ run_hook pretooluse "$codex_pre"
 # Version agreement across every version-bearing manifest. The Codex marketplace has
 # no version field in the current schema and points to the local plugin manifest.
 versions="$(jq -r '.version' "$PLUGIN/package.json" "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.codex-plugin/plugin.json"; jq -r '.plugins[0].version' "$PLUGIN/.claude-plugin/marketplace.json")"
-if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.43.0 ] \
+if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.44.0 ] \
   && [ "$(jq -r '.plugins[0].source.path' "$PLUGIN/.agents/plugins/marketplace.json")" = './' ] \
   && [ "$(jq -r '.plugins[0].name' "$PLUGIN/.agents/plugins/marketplace.json")" = forgeward ]; then
   ok "all four version-bearing manifests agree and Codex marketplace resolves locally"

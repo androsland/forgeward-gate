@@ -224,14 +224,23 @@ is_fresh() { # is_fresh <branch> <tip>
   return "$rc"
 }
 snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
-  local base stored cur fired result
+  local base stored cur fired result security
   result="$(marker_get "$1" '.result')" || return 1
   fired="$(marker_get "$1" '.fired')" || return 1
+  security="$(marker_get "$1" '.security')" || return 1
   [[ "$fired" =~ ^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$ ]] || return 1
   [[ ",$fired," = *,compliance,* ]] || return 1
   case "$result" in
     STANDARD_PASS) [[ ",$fired," != *,security,* ]] || return 1 ;;
     PASS) [[ ",$fired," = *,security,* ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  # The advisory field is only cross-checked against the result. An absent one means the
+  # marker predates the field, and it is allowed with the missing-review reminder.
+  case "$security" in
+    '') ;;
+    passed) [ "$result" = PASS ] || return 1 ;;
+    not-requested|known-unavailable|refused) [ "$result" = STANDARD_PASS ] || return 1 ;;
     *) return 1 ;;
   esac
   base="$(marker_get "$1" '.base')";        [ -n "$base" ]   || return 1
@@ -241,12 +250,17 @@ snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
   run_is_current "$1" "$2" || return 1
   # Publish the tier only after checking this very same private snapshot.
   fresh_result="$result"
+  fresh_security="$security"
 }
 
 # A system message is advisory. Leave the client's permission decision alone.
 allow_fresh() {
   if [ "$fresh_result" = STANDARD_PASS ]; then
-    echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP."}'
+    case "$fresh_security" in
+      refused) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can."}' ;;
+      known-unavailable) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can."}' ;;
+      *) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP."}' ;;
+    esac
   fi
   exit 0
 }

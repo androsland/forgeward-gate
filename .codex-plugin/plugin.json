@@ -1,6 +1,6 @@
 {
   "name": "forgeward",
-  "version": "0.43.0",
+  "version": "0.44.0",
   "description": "Enforced, read-only conformance gate plus opt-in local-container security audit and pentest skills.",
   "author": {
     "name": "forgeward"
@@ -20,7 +20,7 @@
   "interface": {
     "displayName": "Forgeward",
     "shortDescription": "Read-only review gate before publishing",
-    "longDescription": "Run the standard or full review gate before push, audit whole repositories, and opt into confined local DAST with ZAP and nuclei.",
+    "longDescription": "Run the review gate before push (auto by default, with standard and full on request), audit whole repositories, and opt into confined local DAST with ZAP and nuclei.",
     "developerName": "forgeward",
     "category": "Productivity",
     "capabilities": [
