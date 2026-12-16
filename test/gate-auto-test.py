@@ -27,6 +27,7 @@ def load(name, path):
 
 inc = load("incremental", HERE / "gate-incremental-test.py")
 host = load("host", ROOT / "scripts/forgeward-host.py")
+conformance_test = load("gate_conformance_test", HERE / "gate-conformance-test.py")
 fixtures = inc.fixtures
 policy = inc.policy
 gate = inc.gate
@@ -592,6 +593,95 @@ class AutoByteIdentity(inc.Repo):
                         self.assertIn(verdict, self.call(
                             command + ["verify", policy.digest(plan), hashlib.sha256(reports[0]).hexdigest()],
                             reports[0], int(expected != "PASS"))[0])
+
+
+class AutoConformance(unittest.TestCase):
+    """live-test/conformance.py on real auto reports: inspect, then matrix."""
+
+    setUp = conformance_test.GateConformanceTest.setUp
+
+    def write(self, evidence, capabilities=None):
+        gate_ = conformance_test.gate
+        scope = {key: self.scope[key] for key in ("repository", "base", "head", "base_ref")}
+        scope.update(run_id=self.run_id, profile="auto",
+                     snapshot=gate_.snapshot(self.directory, scope["head"]))
+        known = {name: dict(state="available", reason="synthetic preflight")
+                 for name in ("compliance", "testing")}
+        known.update(capabilities or {})
+        plan = conformance_test.parity.make_plan("claude", "sonnet", scope_updates=scope,
+                                                 rubrics=gate_.rubrics(),
+                                                 request_updates={"capabilities": known})
+        report = gate_.policy.evaluate(plan, evidence(plan), workspace="clean")
+        self.assertEqual(report["decision"], "PASS", report["reasons"])
+        tier, _ = gate_.policy.marker_tier(plan, report["security"])
+        marker = "PASS" if tier == "full" else "STANDARD_PASS"
+        report.update(authorized=True, marker=marker)
+        self.observe.return_value = marker
+        (self.directory / "plan.json").write_bytes(gate_.encoded(plan))
+        self.report_path.write_bytes(gate_.encoded(report))
+        return conformance_test.conformance.inspect(self.root, self.scope, "claude", "auto")
+
+    def row(self, observation, name="sample"):
+        path = self.root / (name + ".json")
+        path.write_bytes(conformance_test.gate.encoded(dict(
+            schema=1, case=conformance_test.conformance.CASE, runtime="claude", version="example-1",
+            plugin="example-2", policy=conformance_test.gate.policy.POLICY, context="synthetic",
+            started=0, exit=0, stop=None, observation=observation)))
+        return conformance_test.conformance.matrix([path])["rows"][0]
+
+    def test_a_passed_security_review_is_a_full_sample(self):
+        observation = self.write(fixtures.all_pass)
+        self.assertEqual((observation["marker"], observation["security"]["status"]), ("PASS", "passed"))
+        self.assertTrue(all(v["evidenced"] for v in observation["coverage"].values()), observation["coverage"])
+        row = self.row(observation)
+        self.assertEqual((row["outcome"], row["gaps"], row["security"]["status"]), ("PASS", [], "passed"))
+
+    def test_a_refusal_is_measured_over_the_credited_reviewers(self):
+        # Pre-fix control: read was measured over the refused row too, so matrix refused this sample.
+        observation = self.write(refused)
+        self.assertEqual((observation["marker"], observation["security"]["status"]),
+                         ("STANDARD_PASS", "refused"))
+        coverage = observation["coverage"]
+        self.assertEqual((coverage["launch"]["evidenced"], coverage["read"]["evidenced"],
+                          coverage["security"]["evidenced"]), (True, True, False))
+        row = self.row(observation)
+        self.assertEqual((row["outcome"], row["gaps"], row["security"]["status"]),
+                         ("PASS", ["security"], "refused"))
+
+    def test_a_known_unavailable_review_needs_no_receipt(self):
+        observation = self.write(skipped, restricted())
+        self.assertEqual((observation["marker"], observation["security"]["status"]),
+                         ("STANDARD_PASS", "known-unavailable"))
+        security = next(r for r in observation["reviewers"] if r["name"] == "security")
+        self.assertEqual((security["state"], security["receipt"]), ("not-started", False))
+        self.assertEqual(observation["coverage"]["security"], dict(predicted="unavailable", evidenced=False))
+        self.assertIs(observation["coverage"]["launch"]["evidenced"], True)
+        row = self.row(observation)
+        self.assertEqual((row["outcome"], row["gaps"], row["surprises"]), ("PASS", ["security"], []))
+
+    def test_the_exemptions_stay_with_their_own_case(self):
+        refusal = self.write(refused)
+        known = self.write(skipped, restricted())
+        cases = []
+        no_receipt = json.loads(json.dumps(refusal))
+        next(r for r in no_receipt["reviewers"] if r["name"] == "security")["receipt"] = False
+        cases.append(("refused without a receipt", no_receipt))
+        other = json.loads(json.dumps(known))
+        next(r for r in other["reviewers"] if r["name"] == "compliance")["receipt"] = False
+        cases.append(("another reviewer without a receipt", other))
+        predicted = json.loads(json.dumps(known))
+        predicted["coverage"]["compliance"]["predicted"] = "unavailable"
+        cases.append(("another axis predicted unavailable", predicted))
+        refused_predicted = json.loads(json.dumps(refusal))
+        refused_predicted["coverage"]["security"]["predicted"] = "unavailable"
+        cases.append(("a refusal predicted unavailable", refused_predicted))
+        wrong_tier = json.loads(json.dumps(refusal))
+        wrong_tier["marker"] = "PASS"
+        cases.append(("a refusal claiming the full tier", wrong_tier))
+        for index, (label, observation) in enumerate(cases):
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(ValueError, "inconsistent PASS"):
+                    self.row(observation, "negative-{}".format(index))
 
 
 class AutoHost(unittest.TestCase):

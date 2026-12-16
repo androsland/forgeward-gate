@@ -2327,7 +2327,11 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 - **The auto profile's live run (plan test 14) has not been done.** Run
   `live-test/conformance.py run claude --live --profile auto` on the documentation
   fixture and record the launch count and wall-clock against `--standard`. Expected
-  PASS with `security: passed`. (auto profile build, 2026-12-16) **Priority:** P2
+  PASS with `security: passed`. Both modes need an operator session: `--host` reads the
+  pasted review response on stdin and direct mode reads the session's exit code, so it
+  cannot run unattended. Run it once the installed plugin is 0.44.0, because a session
+  on an older install reviews with older agent files than the staged rubrics the plan
+  pins. (auto profile build, 2026-12-16) **Priority:** P2
 - **`security` empty string reads as an absent marker field.** The hooks' `marker_get`
   returns empty for both, so a hand-edited `"security": ""` is allowed like a pre-0.44
   marker. It cannot raise the tier: the field is advisory and `result` decides. Telling

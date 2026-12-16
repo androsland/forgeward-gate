@@ -26,7 +26,9 @@
   with `result`, and read an absent field as a pre-0.44 marker.
 - Reminders say which case happened: missing review (as before), or could not run
   here (refused on this run, or known unavailable).
-- `live-test/conformance.py` accepts `--profile auto`.
+- `live-test/conformance.py` accepts `--profile auto`. A sample that fell back is measured over
+  the reviewers the run credited, and `matrix` accepts it: a refusal keeps its receipt, and only a
+  review known unavailable at preflight may lack one.
 - The local host's reviewer prompt offers the optional `denied` field and labels a
   reply `unavailable` only when the reviewer's own statement names the denied
   capability, so the fallback works through the host as through the skill.

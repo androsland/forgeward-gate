@@ -120,10 +120,16 @@ def inspect(root, scope, runtime, profile="standard"):
               and replacement != plan["run_id"], "missing terminal revocation")
         marker = None
     outcomes = {}
-    rows = result["reviewers"]
+    security = result.get("security")
+    # Under auto a credited fallback stands in for the security reviewer, so launch and read
+    # are measured over the reviewers the run credited. Only auto results carry the field.
+    fallback = ({"security"} if isinstance(security, dict) and
+                security["status"] in ("refused", "known-unavailable") else set())
+    rows = [r for r in result["reviewers"] if r["reviewer"] not in fallback]
+    credited = [name for name in plan["required"] if name not in fallback]
     receipts = result["evidence"]["receipts"] if result["evidence"] is not None else {}
     agents = [r["agent_id"] for r in rows]
-    unique = len(set(agents)) == len(rows) == len(plan["required"])
+    unique = len(set(agents)) == len(rows) == len(credited)
 
     def covered(row):
         # A properly measured blocking finding is evidence of execution too.
@@ -137,7 +143,7 @@ def inspect(root, scope, runtime, profile="standard"):
                 name in receipts and
                 all(receipts[name][key] is None or receipts[name][key] == plan["requested"][key]
                     for key in ("model", "effort"))
-                for name in plan["required"])
+                for name in credited)
         elif key == "read":
             measured = all(covered(row) for row in rows)
         else:
@@ -236,6 +242,8 @@ def matrix(paths, match=None, host=False):
             status = security.get("status") if isinstance(security, dict) else None
             auto = "security" in obs
             uncredited = {"security"} if auto and status != "passed" else set()
+            # A reviewer known unavailable at preflight was never launched, so it has no receipt.
+            unlaunched = {"security"} if auto and status == "known-unavailable" else set()
             if auto and obs["decision"] == "PASS":
                 require(status in policy.SECURITY_STATUSES and
                         isinstance(security.get("reason"), str) and
@@ -246,7 +254,8 @@ def matrix(paths, match=None, host=False):
                 coverage = obs.get("coverage")
                 require((auto or obs.get("marker") == "STANDARD_PASS") and
                         isinstance(rows_ok, list) and rows_ok and
-                        all(isinstance(row, dict) and row.get("receipt") is True and
+                        all(isinstance(row, dict) and
+                            (row.get("receipt") is True or row.get("name") in unlaunched) and
                             (row.get("name") in uncredited or (
                                 row.get("complete_pass") is True and row.get("verdict") == "PASS"
                                 and row.get("state") == "returned")) for row in rows_ok) and
@@ -259,8 +268,8 @@ def matrix(paths, match=None, host=False):
                         and expected <= set(policy.CONDITIONAL) | {"compliance", "testing", "maintainability"} |
                         ({"security"} if auto else set())
                         and obs.get("predicted") in ("yes", "unknown")
-                        and all(v.get("predicted") in ("available", "unknown")
-                                for v in coverage.values()), "inconsistent PASS coverage")
+                        and all(v.get("predicted") in ("available", "unknown") or key in unlaunched
+                                for key, v in coverage.items()), "inconsistent PASS coverage")
             if auto:
                 item["security"] = security
             item["gate_decision"] = obs["decision"]
