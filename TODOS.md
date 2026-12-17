@@ -443,7 +443,18 @@ preferring to delete a weightless detail rather than correct it.
   checks. **What would settle it:** the gate (or gate-check) warns when the installed
   hook's enforcer path is not the current plugin root, and the installed hook prints a
   message naming the installer instead of exit 127 when its enforcer no longer exists.
+  Since 0.46.0 the Husky block prints a named message instead of 127, while the plain hook and
+  `pre-push.local` still `exec` a dead path.
   (source: pre-landing review of PR 1, 2026-11-16) **Priority:** P3
+
+- **The installer writes forgeward's plain hook into an absent relative `core.hooksPath`
+  directory.** In a worktree where `core.hooksPath` is relative and its directory is absent (a
+  Husky v9 worktree where `npm install` never ran), the installer `mkdir -p`s `.husky/_` and
+  writes forgeward's plain hook there as an untracked file in the work tree, which `git add -A`
+  would commit with a machine-specific path and Husky's next install overwrites. Left unchanged
+  because the plain path is out of scope for the Husky work. **What would settle it:** refuse, or
+  say so, when the effective hooks dir does not exist and `core.hooksPath` is relative.
+  (source: Husky pre-push work, 2026-12-17) **Priority:** P3
 
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
   locality clause and diverges on DOS reserved device names.** git's real predicate is

@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.46.0 — Unreleased
+
+### Added
+
+- **`forgeward-install-pre-push.sh` supports Husky v9.** The stub in `.husky/_/` is detected
+  by its content, and enforcement is chained through one delimited block in the user's own
+  `${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh`, never through a repo file. The block acts
+  only on pre-push in repos with `forgeward.gate=enabled`, buffers stdin, runs the enforcer and
+  replays the same bytes to the repo's `.husky/pre-push`. A re-install replaces the block and
+  keeps every other byte of the file. `HUSKY=0` does not disable it. The installer refuses,
+  writing nothing and not opting in, when `h` does not source `init.sh`, when the repo has no
+  `.husky/pre-push` (Husky never reaches `init.sh` then), or when the markers in `init.sh` are
+  unpaired or nested.
+- If the enforcer path baked into that block is gone, the push fails with one message naming
+  the installer instead of a bare 127.
+
+### Changed
+
+- The foreign-hook refusal now says when the hook is tracked by the repo and then withholds the
+  add-a-line advice, which would commit a machine-specific path. For an untracked one it adds
+  that a hook manager may regenerate the file and that the line does not belong in the
+  manager's tracked config.
+
 ## 0.45.0 — Unreleased
 
 ### Changed

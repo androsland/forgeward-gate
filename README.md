@@ -437,7 +437,8 @@ messages are metadata rather than file patches and are not inspected.
 `FORGEWARD_SECRET_SCAN=skip` skips only its credential scan and records a value-free event under
 the repository's common git dir; the marker is a local file that can be forged; git hooks are not
 cloned (re-install in a fresh clone, and after a plugin update — the enforcer path is baked into
-the installed hook). The scan cannot inspect a clone where the hook was never installed,
+the installed hook; under Husky v9 it is baked into your per-user `init.sh` block instead, see
+[Turn on enforcement](#turn-on-enforcement-one-command-per-repo)). The scan cannot inspect a clone where the hook was never installed,
 binary/LFS content, submodule contents, commit/tag messages, encoded or split secrets reliably,
 or anything already reachable from the remote boundary. No purely-local gate escapes these. For an **unbypassable**
 boundary, gate the MERGE server-side with the CI-gate skill (required checks + branch protection).
@@ -496,6 +497,38 @@ has passed the Forgeward gate. Install Gitleaks as well to activate the independ
 scan; if it is absent the hook says so and keeps marker enforcement active. Re-run the installer
 in a fresh clone and after a plugin update (git hooks aren't cloned, and the enforcer path is
 baked into the installed hook).
+
+### Husky v9
+
+Husky v9 points `core.hooksPath` at `.husky/_/`, a generated, gitignored directory whose
+`pre-push` is a small stub that sources `h`, which sources **your per-user** init file
+(`${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh`) and then runs the repo's tracked
+`.husky/pre-push`. The installer recognises the stub by its bytes (not by the `core.hooksPath`
+string) and chains through that init file: it writes one delimited block between
+`# >>> forgeward pre-push enforcement >>>` and `# <<< forgeward pre-push enforcement <<<`,
+replaces it on a re-install, and leaves every other byte of the file alone. It writes nothing
+into `.husky/_/` (Husky regenerates it) or `.husky/pre-push` (tracked: it would publish your
+machine-specific enforcer path to every clone). The block buffers the push's stdin, runs the
+enforcer on it, and on a pass replays the same bytes to the repo's own `.husky/pre-push`, so
+`git lfs pre-push "$@"` and the like still see the push. To remove it, delete the lines between
+the markers.
+
+- `HUSKY=0` does **not** disable it: Husky sources `init.sh` before it checks `HUSKY`, so the
+  enforcer still runs. That is stronger than the plain hook and visibly different from it.
+- One block serves all of your Husky v9 repos, so the most recent install's enforcer path
+  applies to every one of them. If that path is gone the push fails with one message naming
+  the installer, not a bare 127.
+- `git push --no-verify` skips it, as for any pre-push hook.
+
+**MUST NOT FIRE ON:** a Husky repo without `forgeward.gate=enabled` (the block is a no-op: no
+stdin read, no output, the repo's hook runs unchanged), and non-Husky repos (the plain and
+gstack `pre-push.local` paths are unchanged).
+
+**CANNOT SEE:** a Husky repo with no `.husky/pre-push` (`h` exits before it sources `init.sh`,
+so the installer refuses and says so); a worktree where `npm install` never ran, which has no
+`.husky/_` and runs no hooks; Husky v4 `.huskyrc`, lefthook, simple-git-hooks and the pre-commit
+framework (refused, with a note that the manager may regenerate the hook and that the
+enforcer line does not belong in its tracked config); and `git push --no-verify`.
 
 Turn it back **off** for a repo (leaves any shared hook in place; just no-ops there):
 
