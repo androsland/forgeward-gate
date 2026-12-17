@@ -478,14 +478,18 @@ preferring to delete a weightless detail rather than correct it.
   residue in DECISIONS.md. (source: forgeward gate on feat/husky-pre-push, targeted,
   Medium, 2026-12-17) **Priority:** P2
 
-- **The Husky install path has three small maintainability gaps.** The three digests in
+- **The Husky install path has small maintainability and test gaps.** The three digests in
   `husky_h_digests` carry no Husky version labels, so the next release's digest has to be
   matched to a version by hand. The first group of Husky refusals repeats `refuse_init`'s
   closing text inline, with slightly different wording, because `refuse_init` is defined
-  after them. And no test exercises the `cp -p` snapshot or `mktemp` failure arms that
-  refuse an unreadable or unwritable `init.sh`. **What would settle it:** a version comment
-  per digest, one refusal helper defined before first use, and a case that makes the
-  snapshot or temp file fail. (source: forgeward gate on feat/husky-pre-push,
+  after them. `resolve_link`'s 40-hop limit is a bare literal repeated in its refusal
+  message. Four refusal arms have no test: the installer's `cp -p` snapshot and `mktemp`
+  failures on an unreadable or unwritable `init.sh`, the symlink chain longer than 40
+  links, and the emitted block's two push-time arms ("could not create a temp file to
+  buffer the push" and "could not buffer the push"). **What would settle it:** a version
+  comment per digest, one refusal helper defined before first use, a named hop limit, and
+  one case per untested arm asserting its message (and, at install time, that the repo is
+  left not opted in). (source: forgeward gate on feat/husky-pre-push, two runs,
   maintainability and testing, Low, 2026-12-17) **Priority:** P3
 
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
