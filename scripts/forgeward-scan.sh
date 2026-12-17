@@ -18,7 +18,7 @@
 # told the agent to write artifacts outside the repository — so a prompt-level
 # instruction is demonstrably not a fix. Enforcement has to sit in the invocation.
 #
-# FOUR LAYERS, narrowest first:
+# FIVE LAYERS, narrowest first:
 #   1. Refuse a known output-file flag outright. Scanner output belongs on stdout;
 #      the reviewer reads it there. This is the layer that removes the affordance.
 #   2. Refuse any drive-letter argument (`C:/…`, `D:\…`). In a POSIX shell that is
@@ -28,6 +28,12 @@
 #      command. It never deletes — see the hazard note below.
 #   4. Constrain the gitleaks SCAN TARGET: `gitleaks dir` must name exactly one existing
 #      regular file that git already tracks. See the long note above `_gl_target_guard`.
+#   5. Per-tool arms (trivy, gitleaks, osv-scanner, zizmor) so the reviewed repository's
+#      FILES and the hosts it names cannot steer the scanner: an allow-listed trivy
+#      subcommand, bundled config/ignore/report-template injected for trivy and gitleaks,
+#      a private network namespace for trivy's misconfiguration scan, refusals for
+#      osv-scanner's code-running modes, and a scrubbed environment for zizmor. Layers 1-4
+#      keep judging the caller's original argv and run first. See the note above `_FW_HERE`.
 #
 # WHY LAYER 3 REPORTS AND DOES NOT DELETE. Auto-removing the tree it just watched a
 # scanner create looks obviously safe and is not: on Git Bash, the contaminated
@@ -39,9 +45,24 @@
 # run deliberately. Do not "improve" this into an automatic delete.
 #
 # NON-GOALS / BLIND SPOTS, stated so the absence of a limit is not read as coverage:
-#   - It does not sandbox the tool. A scanner with a hardcoded output path, or one
-#     writing through a config file, still writes; layer 3 reports it, layer 1 cannot
-#     see it.
+#   - It does not sandbox the tool. A scanner with a hardcoded output path still writes;
+#     layer 3 reports it, layer 1 cannot see it. A config file in the reviewed repository
+#     is neutralised for trivy and gitleaks only, by layer 5; any other tool that reads
+#     one still writes through it.
+#   - Layer 5 neutralises the reviewed repository's FILES and the hosts it chooses. Flags
+#     the CALLER passes (`--enable-rule`, `--baseline-path`, ...) are the caller's choice
+#     and out of scope.
+#   - Variables in the invoking environment (TRIVY_*, GITLEAKS_*) come from the user's
+#     shell, not the repository: a flag beats the environment for the config path, and
+#     nothing else there is neutralised.
+#   - An inline `gitleaks:allow` comment in a scanned file still suppresses its line, and
+#     no flag overrides it.
+#   - Without `unshare -rn` (macOS, Git Bash, user namespaces off) Terraform is not scanned
+#     at all: only the scanners that make no connection are allowed.
+#   - Whether a native Windows trivy.exe accepts the injected `/dev/null` under Git Bash
+#     was not measured; a failure there is a loud config error, not a write.
+#   - The zizmor arm is verified with a stub only: zizmor was not installed where it was
+#     written.
 #   - The output-flag list is an enumeration, not a rule. A tool with an unusual
 #     output flag (or a bare `-r`, which means "recursive" in some tools and
 #     "report path" in others) passes layer 1. Layers 2 and 3 are the net.
@@ -264,6 +285,8 @@ done
 # Cost: a future gitleaks subcommand, and the pre-8.19 `detect`/`protect`, need a line
 # added here. `detect --no-git` is this same filesystem walk under the old name, so
 # refusing it until someone looks is the right default.
+_GL_SUB=""
+_GL_POS=()
 _gl_target_guard() {
   local a skip=0 endflags=0
   local -a pos=()
@@ -288,7 +311,10 @@ _gl_target_guard() {
     pos+=("$a")
   done
 
-  # pos[0] is the subcommand, exactly as cobra resolves it: the first positional.
+  # pos[0] is the subcommand, exactly as cobra resolves it: the first positional. The
+  # per-tool arm below reads the result instead of parsing the argv a second time.
+  _GL_POS=(${pos[@]+"${pos[@]}"})
+  _GL_SUB="${pos[0]:-}"
   [ "${#pos[@]}" -ge 1 ] || return 0            # `--version`, `--help`, bare: nothing to guard
   case "${pos[0]}" in
     dir|file|directory) ;;                      # the filesystem-walk family, and its aliases
@@ -317,14 +343,187 @@ case "$_tool_base" in
   gitleaks|gitleaks.exe) _gl_target_guard "$@" ;;
 esac
 
+# ---- Layer 5: per-tool arms --------------------------------------------------------
+#
+# WHY. Layers 1-4 look at what the CALLER typed. These scanners also read FILES OUT OF
+# THE REVIEWED REPOSITORY that steer them, and choose network hosts from its contents:
+# trivy loads `trivy.yaml` from the cwd, and its `output:` key wrote the report to a path
+# outside the repo with exit 0 and empty stdout (measured, 0.74.0); gitleaks loads
+# `.gitleaks.toml` and `.gitleaksignore` from the scanned tree, so a branch could suppress
+# findings about itself; its JSON report carries the commit MESSAGE whole even under
+# `--redact` (measured, 8.30.1), so a message quoting a key prints the key; trivy's
+# misconfiguration scan fetches the Terraform `module` sources the repo names.
+#
+# INJECT, DON'T MATCH. pflag/cobra take the LAST value of a string flag, accept flags
+# after positionals and accept cuddled short clusters (measured, trivy 0.74.0: `-qcevil.yaml`
+# loaded evil.yaml; `--config evil.yaml --config /dev/null` loaded /dev/null and the
+# reverse order loaded evil.yaml). A token matcher for `-c`/`--config` therefore misses
+# shapes the tool honours, so each arm builds a NEW argv with its options placed
+# immediately before the first exact `--` (or last when there is none) and lets the
+# parser's own last-wins rule do the overriding.
+_FW_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_FW_RULES="$_FW_HERE/../rules"
+
+_ARGV=("$@")        # the argv the tool runs with; an arm replaces it
+_PRE=()             # a command prefix (network namespace, environment scrub)
+_INJ=()             # what an arm wants inserted
+
+# `${arr[@]+"${arr[@]}"}` throughout: macOS bash 3.2 under `set -u` errors on a bare
+# expansion of an empty array.
+_apply_injection() {
+  local a placed=0
+  _ARGV=()
+  for a in "$@"; do
+    if [ "$placed" = 0 ] && [ "$a" = "--" ]; then
+      _ARGV+=(${_INJ[@]+"${_INJ[@]}"}); placed=1
+    fi
+    _ARGV+=("$a")
+  done
+  [ "$placed" = 1 ] || _ARGV+=(${_INJ[@]+"${_INJ[@]}"})
+}
+
+# trivy: allow-list the subcommand; the others pull from registries, start servers,
+# install code or take their target from the scanned repository. Misconfiguration scanning
+# fetches Terraform module sources from hosts the scanned repo names and no trivy flag stops
+# it, so a scan this arm recognises as one runs in a private network namespace. Recognising
+# it is a list of spellings, and trivy honours more than the documented one (measured,
+# 0.74.0: the value `config`, the hidden `--security-checks` alias and both environment
+# variables all enabled it). So any scan left outside the namespace also gets the
+# no-connection scanner list appended unless the caller chose its own, and an appended list
+# wins over every one of those spellings. A caller's own list must hold only those
+# scanners, because repeated `--misconfig-scanners` flags are merged, not replaced.
+# An unknown or EMPTY item in that list makes trivy run every misconfiguration scanner,
+# Terraform included (measured, 0.74.0: `dockerfile,` and `helm,bogus` both scanned a .tf
+# file), so the lists are split by parameter expansion, which keeps a trailing empty item
+# and expands no glob. Word splitting drops the first and globs `*` against the scanned
+# repository's own file names.
+_FW_MS_SAFE="azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible"
+_csv_has() { # _csv_has <item> <comma-list>: every item, an empty one included
+  local rest="$2,"
+  while [ -n "$rest" ]; do
+    [ "${rest%%,*}" = "$1" ] && return 0
+    rest="${rest#*,}"
+  done
+  return 1
+}
+_names_misconfig() { _csv_has misconfig "$1" || _csv_has config "$1"; }
+_ms_bad() { # _ms_bad <comma-list>: 0 when it is empty or any item is off the no-network list
+  local rest="$1,"
+  [ -n "$1" ] || return 0
+  while [ -n "$rest" ]; do
+    _csv_has "${rest%%,*}" "$_FW_MS_SAFE" || return 0
+    rest="${rest#*,}"
+  done
+  return 1
+}
+_trivy_arm() {
+  local sub="${1:-}" a prev="" misconfig=0 n_ms=0 ms_bad=0
+  case "$sub" in
+    version|help|--version|-v|--help|-h) return 0 ;;
+    fs|filesystem)
+      { _names_misconfig "${TRIVY_SCANNERS:-}" || _names_misconfig "${TRIVY_SECURITY_CHECKS:-}"; } && misconfig=1 ;;
+    config|conf) misconfig=1 ;;
+    *) reject "refusing 'trivy ${sub:-<no subcommand>}': the allowed subcommands are fs, filesystem, config, conf (plus version and help), and the subcommand must come FIRST. image/repo/rootfs/sbom/vm/k8s/server/client/plugin/module/registry and the rest pull from registries, start servers, install code or take their target from the scanned repository." ;;
+  esac
+  shift
+  # Only tokens before the first `--` are flags: what follows is a path, so a file named
+  # `--scanners=misconfig` neither triggers the namespace nor counts as an allow-list.
+  for a in "$@"; do
+    [ "$a" = "--" ] && break
+    case "$prev" in
+      --scanners|--security-checks) _names_misconfig "$a" && misconfig=1 ;;
+      --misconfig-scanners) n_ms=$((n_ms+1)); _ms_bad "$a" && ms_bad=1 ;;
+    esac
+    case "$a" in
+      --scanners=*|--security-checks=*) _names_misconfig "${a#*=}" && misconfig=1 ;;
+      --misconfig-scanners=*) n_ms=$((n_ms+1)); _ms_bad "${a#*=}" && ms_bad=1 ;;
+    esac
+    prev="$a"
+  done
+  _INJ=(--config /dev/null)
+  if { [ "$misconfig" = 1 ] || [ "$n_ms" -ge 1 ]; } && unshare -rn true >/dev/null 2>&1; then
+    _PRE=(unshare -rn)
+  elif [ "$misconfig" = 1 ] && [ "$n_ms" -lt 1 ] || [ "$ms_bad" = 1 ]; then
+    reject "refusing this trivy misconfiguration scan: it needs 'unshare -rn' (a private network namespace) and that is not available here. Terraform module sources are fetched from hosts the scanned repository chooses, and no trivy flag stops it. Pass '--misconfig-scanners $_FW_MS_SAFE' (any subset of that list; every item must be on it), review the .tf files by hand, and name that gap in the report."
+  elif [ "$n_ms" -lt 1 ]; then
+    _INJ+=(--misconfig-scanners "$_FW_MS_SAFE")
+  fi
+}
+
+# gitleaks: bundled config, ignore file and a report template of safe fields only.
+# gitleaks also loads `<source>/.gitleaksignore` ON TOP of the bundled ignore file
+# (measured, 8.30.1: `git` pointed at the work tree dropped a finding listed there,
+# pointed at the git dir it did not; `stdin` read ./.gitleaksignore; `dir <one file>` did
+# not read the cwd's), so a source that holds one is refused rather than scanned.
+_gl_arm() {
+  case "$_GL_SUB" in git|dir|file|directory|stdin) ;; *) return 0 ;; esac
+  local f src=""
+  for f in gitleaks-pre-push.toml gitleaks-pre-push.ignore gitleaks-report.tmpl; do
+    [ -r "$_FW_RULES/$f" ] || reject "refusing 'gitleaks $_GL_SUB': the bundled file rules/$f is missing or unreadable (looked in '$_FW_RULES'), so the scan cannot be pinned to forgeward's own config and report shape. Reinstall the plugin."
+  done
+  case "$_GL_SUB" in
+    git)   src="."; [ "${#_GL_POS[@]}" -eq 2 ] && [ -n "${_GL_POS[1]}" ] && src="${_GL_POS[1]}" ;;
+    stdin) src="." ;;
+  esac
+  if [ -n "$src" ] && { [ -e "$src/.gitleaksignore" ] || [ -L "$src/.gitleaksignore" ]; }; then
+    reject "refusing 'gitleaks $_GL_SUB': '$src/.gitleaksignore' exists, and gitleaks would load it on top of the bundled ignore file, so the scanned tree could suppress its own findings. Point 'gitleaks git' at \$(git rev-parse --absolute-git-dir) and run 'gitleaks stdin' from inside that directory."
+  fi
+  _INJ=(--config "$_FW_RULES/gitleaks-pre-push.toml"
+        --gitleaks-ignore-path "$_FW_RULES/gitleaks-pre-push.ignore"
+        --redact --report-format template
+        --report-template "$_FW_RULES/gitleaks-report.tmpl" --report-path -)
+}
+
+# osv-scanner: `fix` rewrites manifests, `scan image` pulls container images, call
+# analysis runs the project's build scripts and `--serve` opens a listener. urfave/cli
+# takes single-dash long flags, so both spellings are matched.
+_osv_arm() {
+  local a
+  case "${1:-}" in
+    scan) [ "${2:-}" = image ] && reject "refusing 'osv-scanner scan image': it pulls container images from a registry. Use 'osv-scanner scan source' or the flag-led legacy form 'osv-scanner --format json -- <path>'." ;;
+    ""|-*) ;;
+    *) reject "refusing 'osv-scanner $1': only 'scan' or the flag-led legacy form 'osv-scanner --format json -- <path>' is allowed. 'fix' rewrites manifests and the other subcommands start servers or tools." ;;
+  esac
+  for a in "$@"; do
+    [ "$a" = "--" ] && break
+    case "$a" in
+      -serve|--serve|-serve=*|--serve=*|-call-analysis|--call-analysis|-call-analysis=*|--call-analysis=*\
+      |-experimental-call-analysis|--experimental-call-analysis|-experimental-call-analysis=*|--experimental-call-analysis=*)
+        reject "refusing '$a': call analysis runs the scanned project's build scripts and --serve opens a local listener. Leave both off." ;;
+    esac
+  done
+}
+
+# zizmor: with a token it calls the GitHub API about whatever the scanned workflows name.
+_zizmor_arm() {
+  local a
+  for a in "$@"; do
+    [ "$a" = "--" ] && break
+    case "$a" in
+      --gh-token|--gh-token=*) reject "refusing '--gh-token': zizmor would call the GitHub API with it about repositories the scanned workflows name. Run it offline." ;;
+    esac
+  done
+  _PRE=(env -u GH_TOKEN -u GITHUB_TOKEN -u ZIZMOR_GITHUB_TOKEN)
+}
+
+# A missing tool is exit 127 before any arm below can refuse it: the reviewer reads 127 as
+# "not installed (skipped)", and a refusal there would send it round a loop for nothing.
+command -v "$tool" >/dev/null 2>&1 || {
+  printf 'forgeward-scan: %s not installed (skipped)\n' "$tool" >&2; exit 127; }
+
+case "$_tool_base" in
+  trivy|trivy.exe)             _trivy_arm "$@" ;;
+  gitleaks|gitleaks.exe)       _gl_arm ;;
+  osv-scanner|osv-scanner.exe) _osv_arm "$@" ;;
+  zizmor|zizmor.exe)           _zizmor_arm "$@" ;;
+esac
+[ "${#_INJ[@]}" -eq 0 ] || _apply_injection "$@"
+
 # Untracked-set snapshot, so layer 3 can attribute what this run created.
 snap() { git -c core.quotepath=false status --porcelain --untracked-files=all 2>/dev/null | sed 's/^...//' | sort; }
 before="$(snap)"
 
-command -v "$tool" >/dev/null 2>&1 || {
-  printf 'forgeward-scan: %s not installed (skipped)\n' "$tool" >&2; exit 127; }
-
-"$tool" "$@"
+${_PRE[@]+"${_PRE[@]}"} "$tool" ${_ARGV[@]+"${_ARGV[@]}"}
 rc=$?
 
 after="$(snap)"

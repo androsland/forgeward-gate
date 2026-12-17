@@ -1022,93 +1022,50 @@ themselves so that none of them requires the commit to be actionable.
   the guard addresses. Revisit only if forgeward ever runs scanners against a tree a
   less-trusted process can write. (security review, 2026-08-10) **Priority:** P3
 
-- **The gate's trivy calls read the reviewed repo's `trivy.yaml`, which can send the
-  report anywhere.** (0.30.0 review, 2026-10-13) trivy loads `trivy.yaml` from the current
-  directory unless `--config` says otherwise, and both gate reviewers that run it do so
-  from inside the repo under review: `security-reviewer` with a bare `trivy fs`, and
-  `supply-chain-reviewer` with its long override list, which neutralises suppression keys
-  but not `output:`. Measured on trivy 0.74.0 through `forgeward-scan.sh`, in a scratch
-  repo outside this tree: `output:` wrote the report to a path outside the repo, using the
-  supply-chain reviewer's own invocation, and with `format: template` and `template:` the
-  repo chose the contents as well. The review's red-team pass wrote into a gitignored
-  directory inside the repo the same way. Every run exited 0 and the wrapper said nothing:
-  layer 1 sees only argv, and layer 3's `snap` lists untracked paths without `--ignored`,
-  so it sees neither destination. So the branch you were sent to review chooses a file on
-  your machine and what goes in it. Overwriting a shell rc file was not tried, but nothing
-  measured would stop it. `--config /dev/null` stopped the write; a nonexistent config path
-  is a fatal error. `/forgeward:audit` carries the flag since 0.30.0. **Not fixed in the
-  gate here:** changing what the enforced gate's reviewers run belongs on its own branch,
-  with its own fixture. **What would settle it:** add `--config /dev/null` to both reviewer
-  invocations, have `forgeward-scan.sh` require or inject it in a trivy arm, decide whether
-  `snap` should see ignored paths too, and add a fixture that plants `output:` and asserts
-  no file is written. **Priority:** P1
-- **`security-reviewer` still runs the scanner calls the audit stopped trusting.** (0.30.0
-  review, third pass, 2026-10-13) The third review pass of this branch closed these in
-  `/forgeward:audit`'s recipes. The gate's security reviewer runs the unclosed form of
-  each:
-  - **Its gitleaks call prints raw `--redact -f json`.** The reviewer says `--redact`
-    replaces every `Secret` and `Match` value, which is true, but a record's `Message` is
-    the commit message, printed whole. A commit whose message quotes the key prints the
-    key. Measured on gitleaks 8.30.1, and P8k's Message leg now carries it as a control.
-  - **Its trivy bullet says vuln and misconfig "do not emit secret values".** That is
-    false. Measured on trivy 0.74.0 with the bullet's own invocation (`<ONE path>` = `.`),
-    a canary password in a Terraform resource appeared 10 times on stdout, because a
-    misconfiguration record carries the code of the resource it flags.
-  - **The same invocation reaches the network.** It connected twice, on port 443, to a
-    module host that a `.tf` file in the repo named. It also contacted the vulnerability-DB
-    and version-check hosts, because it carries none of `--skip-db-update`,
-    `--skip-version-check` or `--disable-telemetry`. No trivy flag stops the module fetch.
-    The audit runs its misconfiguration scan under `unshare -rn`, and measured each fetch
-    failing with `ENETUNREACH`.
-  - **trivy's own log can print a credential.** When a module failed to load, the log
-    printed its source URL with a token in the username position in full; a password in
-    the same URL was masked. The audit passes trivy's stderr through an `awk` allow-list.
-  - **gitleaks loads the reviewed repo's `.gitleaks.toml` and `.gitleaksignore`.** So the
-    branch under review can suppress findings about itself. The audit passes the bundled
-    `--config` and `--gitleaks-ignore-path`, and points the scan at the git dir, because a
-    `.gitleaksignore` in the working directory loads even beside the flag.
-  **Not fixed in the gate here**, for the same reason as the P1 above: changing what the
-  enforced gate's reviewers run belongs on its own branch, with its own fixtures. **What
-  would settle it:** carry the audit's recipes into the reviewer, meaning the `jq` field
-  filters, the stderr allow-list, the offline flags, `unshare -rn` or the embedded-scanner
-  list for misconfiguration, and the bundled gitleaks config. Add a fixture per leak in
-  the shape of P8k's Message leg. Delete the two false sentences rather than qualifying
-  them. The wrapper arms in the P2 below are the enforced form of the same fix.
-  **Priority:** P1
-- **`forgeward-scan.sh` enforces none of the per-tool rules `/forgeward:audit` now states
-  in prose.** (0.30.0 review, 2026-10-13) The audit's *Scanner evidence* section says to
-  run osv-scanner with call analysis off and never `--serve`, zizmor with no GitHub token in
-  its environment, and trivy with `--config /dev/null`. The wrapper bounds report paths and
-  the gitleaks target, and nothing else per tool. Prose is not a control, and the
-  osv-scanner rule can name only the two languages 2.5.1 lists, so a language a later
-  release turns on would not be covered. The second review pass added three more prose-only
-  rules. Each trivy subcommand gets its own offline flags, because `trivy config` rejects
-  `--skip-db-update` and `--offline-scan` outright. The dependency scan carries
-  `--include-dev-deps`. And gitleaks JSON goes through a `jq` field filter, because
-  `--redact` leaves a history finding's commit message intact. The third pass added four
-  more:
-  - trivy's JSON goes through a field filter;
-  - its stderr goes through an allow-list;
-  - the misconfiguration scan runs under `unshare -rn`;
-  - both gitleaks calls carry the bundled config and ignore file.
-  The wrapper enforces none of them. **What would settle it:** per-tool arms in the
-  shape `_gl_target_guard` already has: refuse `--serve` and every `--call-analysis` value
-  for osv-scanner, unset `GH_TOKEN` and `GITHUB_TOKEN` for zizmor, require
-  `--config /dev/null` for trivy (the P1 above), and emit only the parsed fields of a
-  gitleaks finding, as `forgeward-pre-push.sh` already does. Allow-list, never deny-list, as
-  `CLAUDE.md` says. **Priority:** P2
-
-- **`supply-chain-reviewer` still permits `npm audit`, which `/forgeward:audit` now
-  forbids.** (0.30.0 re-port, 2026-10-13) The reviewer's osv-scanner bullet says
-  "`npm audit` itself is acceptable only where a lockfile is already committed". Phase 3
-  of the re-ported audit forbids every package manager's own audit on the host, because it
-  loads the audited project's configuration: a project `.npmrc` can redirect the registry
-  and expand environment tokens into the request. The lockfile condition does not change
-  that. The same reasoning applies to a gate run on a branch you were sent to review.
-  **Not fixed here:** changing what a gate reviewer may execute is a reviewer-prompt change
-  with its own blast radius, and it should not ride along in a rubric re-port. **What would
-  settle it:** delete the `npm audit` sentence, leave osv-scanner and trivy as the only CVE
-  sources, and keep "states the gap" for a machine with neither. **Priority:** P2
+- **`trivy fs` with no `--scanners` runs the secret scanner, and the wrapper allows it.**
+  (0.47.0 scanner-trust branch, 2026-12-17) trivy 0.74.0's help gives `--scanners` a
+  default of `[vuln,secret]`, and `secret` on `trivy fs <dir>` walks the filesystem,
+  untracked files included: the reason `agents/security-reviewer.md` leaves it out. Both
+  reviewers pass `--scanners` explicitly; nothing enforces it, and the trivy arm in
+  `forgeward-scan.sh` reads the scanner flags only to decide on network isolation. **What
+  would settle it:** have the trivy arm refuse an `fs` call whose effective scanners include
+  `secret` (no `--scanners` at all included), with a stub leg and a real-binary leg that
+  plants an untracked file. Recognising `secret` is the same list of spellings the
+  misconfiguration check needed (`--scanners`, the hidden `--security-checks`,
+  `TRIVY_SCANNERS`, `TRIVY_SECURITY_CHECKS`), so it needs the same kind of backstop. A
+  repeated `--misconfig-scanners` merges rather than replaces (measured), and `--scanners`
+  may too: measure before relying on an appended value. **Priority:** P3
+- **`supply-chain-reviewer`'s trivy dependency scan may resolve packages from hosts the
+  repository names.** (0.47.0 scanner-trust branch, 2026-12-17) Its invocation carries no
+  `--offline-scan`, which trivy 0.74.0's help describes as "do not issue API requests to
+  identify dependencies". For an ecosystem whose manifest can name its own repositories (a
+  Maven `pom.xml` with `<repositories>`), that lookup may contact a host the branch chose.
+  Not measured. The security reviewer's scan is offline and carries the flag; this one keeps
+  `--skip-db-update=false` on purpose, and `--offline-scan` may change what it resolves.
+  **What would settle it:** a `pom.xml` naming a local listener, scanned with and without
+  the flag, then a decision recorded in `DECISIONS.md`. **Priority:** P3
+- **osv-scanner still reads the scanned directory's `osv-scanner.toml`.** (0.47.0
+  scanner-trust branch, 2026-12-17) `agents/supply-chain-reviewer.md` tells the reviewer to
+  treat that file as suppression surface, and the wrapper's osv-scanner arm refuses only
+  `--serve`, call analysis, `fix` and `scan image`. osv-scanner 2.5.1 has
+  `--config string  set/override config file`, so the trivy and gitleaks pattern (append an
+  override the repository cannot reach) may apply. **What would settle it:** measure
+  whether `--config` with an empty file stops a planted `osv-scanner.toml` from removing a
+  finding, then append it in the arm with a control leg. **Priority:** P3
+- **Two wrapper paths are unverified on real software.** (0.47.0 scanner-trust branch,
+  2026-12-17) The zizmor arm (GitHub tokens unset, `--gh-token` refused) was tested against
+  a stub only: zizmor is not installed on the machine that built it, and its real token
+  sources were not read. And whether Git Bash hands a native `trivy.exe` a usable
+  `/dev/null` for the appended `--config /dev/null` was not measured; a failure there is a
+  loud config error, not a write. **What would settle it:** run both once on a machine that
+  has them. **Priority:** P3
+- **P8t and P8w hand the wrapper a raw `git rev-parse --absolute-git-dir`.** (0.47.0
+  scanner-trust branch, Codex in its `/review`, 2026-12-17) Git for Windows prints that as
+  `C:/…`, which layer 2 refuses, so both legs would fail under Git Bash; the reviewer recipe
+  converts it with `cygpath -u`. Not fixed because `test/gate-test.sh` runs on ubuntu only
+  (`.github/workflows/test.yml`; the Windows job runs `test/windows-hooks-test.sh`) and
+  already assumes Linux elsewhere (the P8s stub reads `/proc/self/ns/net`). **Revisit if**
+  `gate-test.sh` is ever run under Git Bash: convert both, as the recipe does. **Priority:** P3
 - **Reviewers read surrounding context from the working tree, which can differ from the
   reviewed commit.** (upstream-lenses spec §4.4, 2026-11-16) Since 0.31.0 every reviewer
   reviews the frozen `<BASE_SHA>...<HEAD_SHA>` diff, but a rubric that says "read the
@@ -3023,6 +2980,15 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   `--entrypoint python3 … -c`, with a mutation check for each. (3) Replace the posture
   bullet's counts with the method, as that file advises. **Priority:** P3
 
+- **P8o failed once in 16 full runs of `test/gate-test.sh`.** (0.47.0 scanner-trust branch,
+  2026-12-17) The only defect was `[no 'tracked: -d.env' line]`: the recipe's FIRST output
+  line, which its loop prints with `printf` itself, before the wrapper or gitleaks runs; the
+  other three labels and every call-count check passed. The identical tree passed the next
+  four runs, and the failed run's captured output is gone, so the mechanism is not known.
+  The recipe merges stderr into stdout (`done 2>&1`), so a line written by another process
+  without a trailing newline is one candidate. **What would settle it:** have P8o print
+  `_p8o_out` on failure, then loop that leg until it fails again. **Priority:** P3
+
 ## Docs hygiene
 
 - **`.github/workflows/shellcheck.yml`'s header undercounts the inline suppressions.** It says
@@ -3275,6 +3241,28 @@ never about `master`.**
 Pass 4 (2026-08-18) cleared the deferral the 0.13.0 entry recorded: that split was held
 back deliberately so a four-figure prose diff would not bury a script change, and it
 shipped on its own branch instead.
+
+- **The branch under review no longer configures the gate's own scanners.** (0.47.0,
+  branch `fix/reviewer-scanner-trust`, 2026-12-17.) Retires four `## Reviewers` entries from
+  the 0.30.0 review (2026-10-13): the two P1s "The gate's trivy calls read the reviewed
+  repo's `trivy.yaml`, which can send the report anywhere" and "`security-reviewer` still
+  runs the scanner calls the audit stopped trusting", and the two P2s
+  "`forgeward-scan.sh` enforces none of the per-tool rules `/forgeward:audit` now states in
+  prose" and "`supply-chain-reviewer` still permits `npm audit`". The `output:` write
+  reproduced on trivy 0.74.0 with `supply-chain-reviewer`'s exact invocation before anything
+  changed. `forgeward-scan.sh` now appends `--config /dev/null` for trivy and the bundled
+  gitleaks config, ignore file, `--redact` and report template, refuses a gitleaks source
+  holding a `.gitleaksignore`, runs trivy misconfiguration scans under `unshare -rn`, and
+  allow-lists trivy and osv-scanner subcommands; both reviewers carry the audit's recipes,
+  and `npm audit` is gone. Measurements, design and non-goals:
+  `DECISIONS.md`, "the branch under review configured the gate's own scanners". Filed from
+  this work, under `## Reviewers`: trivy's default secret scanner, `supply-chain-reviewer`'s
+  missing `--offline-scan`, osv-scanner's `osv-scanner.toml`, and the two unverified paths
+  (zizmor, native Windows trivy). The retired P1 also asked whether the wrapper's `snap`
+  should see ignored paths. Not decided here: `--config /dev/null` removes the `output:`
+  write that raised it, and an ignored write is the guard's standing non-goal, which
+  "A self-matching `.gitignore` inside the tree hides itself" under `## Reviewers`
+  already tracks.
 
 - **Codex's live spawn catalog may not offer the pinned reviewer model.**
   (Raised 2026-11-17, addressed on `fix/codex-reviewer-resolution`, 2026-12-14.)

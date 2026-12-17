@@ -1,0 +1,1 @@
+[{{ range $i, $f := . }}{{ if $i }},{{ end }}{"RuleID":{{ toJson $f.RuleID }},"File":{{ toJson $f.File }},"StartLine":{{ toJson $f.StartLine }},"Commit":{{ toJson $f.Commit }},"Entropy":{{ toJson $f.Entropy }},"Fingerprint":{{ toJson $f.Fingerprint }}}{{ end }}]

@@ -1,5 +1,68 @@
 # Changelog
 
+## 0.47.0 — Unreleased
+
+### Security
+
+- **The branch under review can no longer configure the gate's own scanners.**
+  `forgeward-scan.sh` gains per-tool arms. For trivy it appends `--config /dev/null` after
+  the caller's options: with `supply-chain-reviewer`'s exact invocation, a `trivy.yaml` in the
+  reviewed repo had written the report to a path outside the repo (an `output:` key; with
+  `format: template` the repo chose the contents too), exit 0 and empty stdout. For
+  gitleaks it appends the bundled config, the bundled ignore file, `--redact` and a new
+  report template, `rules/gitleaks-report.tmpl`, which prints only RuleID, File, StartLine,
+  Commit, Entropy and Fingerprint: `--redact` alone left the commit message, so a message
+  quoting a key printed the key. The option is appended rather than matched because trivy
+  and gitleaks take the last value of a flag and accept cuddled short clusters
+  (`-qcFILE` loaded a config no flag matcher sees).
+- **A gitleaks source holding a `.gitleaksignore` is refused.** gitleaks loads that file on
+  top of the bundled ignore file, so the branch could hide its own findings. Scan the git
+  directory instead (`git rev-parse --absolute-git-dir`); run `gitleaks stdin` from inside
+  it.
+- **trivy misconfiguration scans run in an empty network namespace.** A `trivy config`
+  call, or a `trivy fs` call that enables the misconfiguration scanner, runs under
+  `unshare -rn`: the scan otherwise fetches Terraform module sources from hosts the scanned
+  repo names, and no trivy flag stops it. trivy 0.74.0 also enables that scanner through
+  the value `config`, the hidden `--security-checks` alias in both forms and
+  `TRIVY_SECURITY_CHECKS` (measured), and the wrapper recognises each. Where `unshare -rn` is not available the wrapper refuses the scan
+  unless `--misconfig-scanners` names only scanners measured making no connection, which
+  leaves Terraform out. Any other call gets that list appended, so a spelling the wrapper
+  does not recognise still cannot reach Terraform outside the namespace.
+- **Subcommands are allow-listed.** trivy accepts `fs`, `filesystem`, `config` and `conf`
+  (plus version and help) and the subcommand must come first; `image`, `repo`, `server`,
+  `plugin` and the rest are refused. osv-scanner accepts `scan` (not `scan image`) or the
+  flag-led form, and refuses `--serve`, any `--call-analysis` and
+  `--experimental-call-analysis`. zizmor runs with `GH_TOKEN`, `GITHUB_TOKEN` and
+  `ZIZMOR_GITHUB_TOKEN` unset and refuses `--gh-token`.
+
+### Changed
+
+- **`security-reviewer` runs the audit's scanner recipes.** trivy runs as two calls: an
+  offline dependency scan, development dependencies included, through a `jq` field filter
+  (current advisories for changed dependencies stay with `supply-chain-reviewer`), and `trivy config` through the audit's
+  stderr allow-list and `jq` filter. Both are read by their `rc=` and `targets` lines, so a
+  run that printed nothing is a gap, not a clean scan. gitleaks scans the git directory over
+  `<BASE_SHA>..<HEAD_SHA>`: two dots, because three also listed base-only commits. Two false
+  sentences are gone: that trivy's vuln and misconfig output carries no secret values, and
+  that `--redact` keeps everything needed. The docker fallback, which bypassed the wrapper,
+  and the per-file working-tree gitleaks scan, which reviewed content outside the frozen
+  commits, are removed.
+- **`supply-chain-reviewer` passes `--config /dev/null` to trivy and runs no package
+  manager's own audit.** `npm audit`, `yarn audit`, `pnpm audit` and `composer audit` load
+  the project's configuration, and a project `.npmrc` can redirect the registry and expand
+  environment tokens into the request. osv-scanner and trivy are the CVE scanners; with
+  neither, the reviewer checks a small set by hand or states the gap.
+- **`/forgeward:audit`'s dependency scan has a filter of its own.** Its privacy rule sent
+  every trivy call through Phase 5's misconfiguration filter, which prints no advisory, so
+  Phase 3 followed literally reported none. It also said the wrapper never adds `--redact`,
+  which this release made untrue.
+- **`forgeward-scan.sh` exits 127 for a missing scanner before any per-tool check**, so a
+  machine without trivy reads "not installed (skipped)" rather than an isolation refusal.
+  The trivy `config` filter names a module that failed to load without a location too.
+- Both rubrics changed, so the first rerun on a branch after upgrading launches `security`
+  and `supply-chain` again instead of reusing their earlier results (`rubric changed`).
+  Earlier reports still verify against the rubrics they recorded.
+
 ## 0.46.0 — Unreleased
 
 ### Added

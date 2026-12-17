@@ -400,8 +400,8 @@ such an environment moving.
 
 ### The dependency advisory lookup
 
-`supply-chain.advisories` (the CVE lookup through trivy, osv-scanner, `npm audit` or an
-advisory database) is part of the vulnerability review. Each profile treats it as it
+`supply-chain.advisories` (the CVE lookup through trivy, osv-scanner or an advisory
+database) is part of the vulnerability review. Each profile treats it as it
 treats security:
 
 * **standard** does not require it. Supply-chain still fires on a manifest change and

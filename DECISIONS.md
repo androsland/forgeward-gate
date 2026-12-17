@@ -5,6 +5,108 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## RESOLVED — the branch under review configured the gate's own scanners
+
+**Date:** 2026-12-17 · **Version:** 0.47.0 (unreleased)
+
+Both gate reviewers that run trivy did so from inside the repository under review, which
+loads that repository's `trivy.yaml`. Measured on trivy 0.74.0 with
+`supply-chain-reviewer`'s exact invocation, through `forgeward-scan.sh`: an `output:` key
+wrote the report to a path outside the repo, exit 0, empty stdout, nothing from the
+wrapper. The security reviewer's gitleaks call printed raw `--redact -f json`, whose
+`Message` is the commit message printed whole (measured 8.30.1: a message quoting a key
+printed the key), and loaded the repo's `.gitleaks.toml` and `.gitleaksignore`. Its trivy
+call quoted misconfigured resources on stdout, reached hosts a `.tf` file named, and logged
+a module URL's userinfo token. `/forgeward:audit` had closed each of these in prose at
+0.30.0; the gate reviewers and the wrapper had not.
+
+- **The wrapper appends the override; it never searches for one.** trivy and gitleaks parse
+  flags with pflag: the last value of a string flag wins, flags may follow positionals, and
+  short flags cluster. Measured on trivy 0.74.0: `-qcevil.yaml` loaded `evil.yaml`, which a
+  matcher for `-c`/`--config` never sees; `--config evil.yaml --config /dev/null` loaded
+  `/dev/null`, and the reverse order loaded `evil.yaml`. So `forgeward-scan.sh` inserts
+  `--config /dev/null` (trivy) and the bundled gitleaks config, ignore file, `--redact` and
+  report template before the first `--`, or at the end. The reviewer prompts still pass the
+  flags; the append is what enforces them.
+- **gitleaks output is cut down by gitleaks itself, through a bundled report template**
+  (`rules/gitleaks-report.tmpl`, sprig `toJson`), not by a JSON parser in the wrapper. A
+  parser there would be a second reader beside the pre-push hook's, with its own jq and
+  Python arms to keep in agreement. The template emits RuleID, File, StartLine, Commit,
+  Entropy and Fingerprint; the hook's parser reads three of them and is unchanged.
+  `--report-template` alone failed with `Unknown report format` on 8.30.1, so
+  `--report-format template` is appended with it.
+- **A gitleaks source that holds a `.gitleaksignore` is refused, not scanned.** gitleaks
+  loads `<source>/.gitleaksignore` on top of `--gitleaks-ignore-path` (measured 8.30.1:
+  `git` at the work tree dropped the listed finding, `git` at the git dir reported it,
+  `stdin` loaded the cwd's file, `dir <one tracked file>` did not). The security reviewer
+  now scans the git dir over `<BASE_SHA>..<HEAD_SHA>`; two dots, because `git log A...B` is
+  the symmetric difference and lists base-only commits too.
+- **trivy misconfiguration scans run in an empty network namespace or not at all.** No
+  trivy flag stops Terraform module fetches (the audit's measurement). The wrapper runs a
+  misconfiguration-capable call under `unshare -rn` when that works, and otherwise accepts
+  it only with an allow-listed `--misconfig-scanners` that leaves Terraform out.
+- **Recognising a misconfiguration scan is a list of spellings, so it has a backstop that is
+  not.** The first cut matched only `misconfig` in `--scanners` and `TRIVY_SCANNERS`, and the
+  branch's own `/review` found trivy 0.74.0 enabling the scanner through the value `config`,
+  the hidden `--security-checks` alias (both forms) and `TRIVY_SECURITY_CHECKS`, each
+  measured by misconfiguration records in the output; such a call ran outside the
+  namespace, and with no `unshare` it skipped the Terraform refusal as well. The wrapper
+  recognises those spellings now, and every call left outside the namespace that passes no
+  `--misconfig-scanners` of its own gets the no-connection list appended. Measured: the
+  appended list beats `--security-checks config` and `TRIVY_MISCONFIG_SCANNERS=terraform`
+  (`main.tf` unscanned, the Dockerfile still scanned), and a `--scanners vuln` scan with it
+  exits 0 with zero bytes of stderr, as without it. The list is not appended beside a
+  caller's own, because repeated `--misconfig-scanners` flags are merged (measured: a
+  `terraform` then `dockerfile` pair scanned both), so a caller's list must hold only
+  allowed items outside the namespace. Any `--misconfig-scanners` also counts as asking for
+  the namespace. **Cannot see:** a spelling that enables the scanner AND names its own
+  scanner list some other way than `--misconfig-scanners`; none is known in 0.74.0.
+- **The scanner lists are split by parameter expansion, never by word splitting.** The same
+  review measured trivy 0.74.0 reading an unknown or empty `--misconfig-scanners` item as
+  every scanner: `dockerfile,`, `helm,bogus` and `*` each scanned a `.tf` file. Word splitting
+  with `IFS=,` drops a trailing empty field, so `dockerfile,` passed the allow-list as
+  `dockerfile`, and it globs, so `*` was checked against the names in the scanned
+  repository's top directory (one holding only a `helm/` directory passed it). Without
+  `unshare` either reached Terraform outside a namespace. `_csv_has` and `_ms_bad` now walk
+  the list with `${rest%%,*}`, which keeps the empty item and expands nothing.
+- **A missing scanner is exit 127 before any per-tool arm runs.** The reviewer reads 127 as
+  "not installed (skipped)"; checked after the arms, a machine without trivy or `unshare`
+  got an isolation refusal for a tool it did not have (Codex, in this branch's `/review`).
+  Layers 1-4 still run first, as before.
+- **The security reviewer's dependency scan is offline.** It is a whole-tree secondary
+  check; current advisories for changed dependencies belong to `supply-chain-reviewer`,
+  which updates its own database. Accepted cost: with no cached trivy database the scan is
+  a named gap. `supply-chain-reviewer` keeps `--skip-db-update=false`. It passes
+  `--include-dev-deps`, as the audit's Phase 3 does: without it trivy 0.74.0 dropped a
+  development dependency's advisory without a word (P8x pins `minimist` 1.2.5).
+- **The subcommand is allow-listed for trivy and osv-scanner**, as for gitleaks: trivy runs
+  plugins by name and has `repo`, `image` and `server`; osv-scanner has `fix`, which
+  rewrites manifests. Unknown means refused.
+- **No package manager's own audit.** `npm audit` loads the project's `.npmrc`, which can
+  redirect the registry and expand environment tokens into the request. osv-scanner and
+  trivy are the CVE sources; with neither, the reviewer states the gap.
+
+- **Pinned by `test/gate-test.sh` P8s-P8x.** Stub legs pin each arm's argv and refusal
+  message; P8v and P8w run the real trivy and gitleaks, each beside a control that bypasses
+  the wrapper and shows the write or the leak still reproduces; P8v also applies the list the
+  wrapper appends, derived from a stub run, beside `--security-checks config` and shows trivy
+  leaves `main.tf` out (control: without it, `main.tf` is scanned); P8s reads that list
+  from the script and requires `security-reviewer` and the audit skill to carry it whole;
+  P8x runs the security reviewer's three commands exactly as the rubric prints them.
+- **The byte-identity tests compare engines on today's rubric files.** A plan records each
+  rubric's sha256, so `AutoByteIdentity` running the 0.43.0 and 0.44.0 engines on their own
+  commits' rubrics failed on this rubric edit, which is not an engine difference. Reuse still
+  refuses a review whose rubric changed (`rubric changed`), and a report still verifies
+  against the rubrics it recorded.
+
+**Non-goals.** The arms neutralise the reviewed repository's files and the hosts it names.
+Flags the caller passes are the caller's choice, and variables in the invoking environment
+(`TRIVY_*`, `GITLEAKS_*`) come from the user's shell. An inline `gitleaks:allow` comment
+still suppresses its line; no flag overrides it. **Cannot see:** whether native Windows
+trivy accepts the appended `/dev/null` under Git Bash (unmeasured; a failure would be a
+config error, not a write), and whether the zizmor arm matches a real zizmor (verified on a
+stub only).
+
 ## DECISION — Husky v9 is chained through the user's per-user `init.sh`, never through a repo file
 
 **Date:** 2026-12-17 · **Version:** 0.46.0 (unreleased)

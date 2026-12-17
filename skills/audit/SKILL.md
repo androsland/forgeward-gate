@@ -199,6 +199,22 @@ line**, whatever the flags; that was measured with the bundled config too. Phase
 `git log -G` searches still list such a line, so a history hit with no gitleaks record
 beside it needs its own look.
 
+**What the wrapper does itself, per tool.** For trivy it requires the subcommand first
+(`fs`, `filesystem`, `config`, `conf`, or version/help) and appends `--config /dev/null` after
+every option the call passes, because trivy loads `trivy.yaml` from the current directory and
+the last `--config` wins. A call it recognises as a misconfiguration scan (`config`, the value
+`misconfig` or `config` in `--scanners`, `--security-checks`, `TRIVY_SCANNERS` or
+`TRIVY_SECURITY_CHECKS`, or any `--misconfig-scanners`) runs inside `unshare -rn` when that
+works, and is refused where it does not unless `--misconfig-scanners` is passed with a list that
+leaves Terraform out. Every other call gets that list appended, so a spelling the wrapper does
+not recognise still cannot reach Terraform outside the namespace. For gitleaks, on `git`, `dir`, `file`, `directory` and `stdin`, it appends
+the bundled config and ignore file, `--redact`, and a report template that prints only rule id,
+file, line, commit, entropy and fingerprint; it refuses a `git` scan whose source directory holds
+a `.gitleaksignore`, and a `stdin` scan run from such a directory. For zizmor it unsets
+`GH_TOKEN`, `GITHUB_TOKEN` and `ZIZMOR_GITHUB_TOKEN` and refuses `--gh-token`. The recipes in this
+skill still pass those flags explicitly: the wrapper's append is the enforcement, not a reason to
+drop them, and the `jq` filters stay because a filter is what keeps an unlisted field out of view.
+
 A scanner that is not installed is a **SKIPPED** line in the report with an install hint —
 informational, never a finding, and never a reason to stop.
 
@@ -526,11 +542,11 @@ that use neither `${{` nor `secrets.`:
 **Never print a secret's value.** Report the file, the line, the commit and the *shape*
 of the credential (`AKIA…`, 20 chars), never the credential, and do not reproduce it in a
 recommendation or an example fix. Your output becomes a transcript on disk; a secrets
-report that leaks the secret is worse than the finding it describes. **`--redact` is yours
-to pass**, not something the wrapper adds: nothing in `scripts/forgeward-scan.sh` injects
-it — it appears there only in comments and refusal messages explaining why it is
-deliberately absent from the value-taking-flag table. Omit it and `gitleaks` prints
-`Secret: <value>` into the transcript.
+report that leaks the secret is worse than the finding it describes. **Pass `--redact`
+anyway.** The wrapper appends it to every gitleaks scan, with the bundled report template,
+so through the wrapper no `Secret` value reaches stdout; the flag in the recipe is what
+still redacts a call made without the wrapper, where `gitleaks` prints `Secret: <value>`
+into the transcript.
 
 **Recommend revocation and rotation, and an investigation of use.** Removing the secret
 from history is a separate maintenance step — never a substitute for revocation, and never
@@ -651,7 +667,7 @@ network namespace when `unshare -rn true` succeeds (*Scanner evidence* says why)
 ```bash
 { unshare -rn "<forgeward-root>/scripts/forgeward-scan.sh" trivy config \
     --config /dev/null --disable-telemetry --skip-check-update --skip-version-check \
-    --format json . 2> >(awk '/^(forgeward-scan|unshare): /{print;next} /Falling back to embedded checks/{print "trivy: falling back to embedded checks";next} /Failed to load module/{if(match($0,/loc="[^"]*"/))print "module not loaded: " substr($0,RSTART+5,RLENGTH-6);next} /\t(ERROR|FATAL)\t/{n++} END{if(n)print n " other trivy error line(s) withheld"}' >&2)
+    --format json . 2> >(awk '/^(forgeward-scan|unshare): /{print;next} /Falling back to embedded checks/{print "trivy: falling back to embedded checks";next} /Failed to load module/{if(match($0,/loc="[^"]*"/))print "module not loaded: " substr($0,RSTART+5,RLENGTH-6);else print "module not loaded: (trivy gave no location)";next} /\t(ERROR|FATAL)\t/{n++} END{if(n)print n " other trivy error line(s) withheld"}' >&2)
   echo "trivy rc=$?" >&2; } | jq -c '{targets: ([.Results[]?] | length)}, (.Results[]? | .Target as $t | .Misconfigurations[]? | {Target: $t, ID, Severity, Title, Resource: .CauseMetadata.Resource, StartLine: .CauseMetadata.StartLine, EndLine: .CauseMetadata.EndLine})'
 echo "jq rc=$?"
 ```
@@ -663,7 +679,7 @@ resource is often the one holding a password. trivy's own log is no safer: measu
 in the URL but printed a token in the username position (`https://TOKEN@host/…`) in
 full. So the `awk` filter passes the wrapper's and `unshare`'s own messages, a fixed line
 when trivy fell back to its embedded checks, the file and line range of each module that
-did not load, and a count of any other error lines, and nothing else. A run with no `targets` line printed no report, and is a gap. `trivy rc`
+did not load (a fixed line where trivy gave none), and a count of any other error lines, and nothing else. A run with no `targets` line printed no report, and is a gap. `trivy rc`
 other than 0 is a failed run, and so is a withheld error count you cannot account for.
 
 **Dockerfiles:** running as root, secrets passed as `ARG`, `.env` copied into the image,
@@ -989,11 +1005,15 @@ database was, whether it touched the network, how long it took, and how it ended
   a run that exits 0 and prints nothing on stdout sent its report somewhere else, and is a
   gap.
 - **Pass the privacy flags:** `semgrep --metrics=off`, `gitleaks … --redact` with the
-  Phase 2 `jq` filter, and `trivy … --disable-telemetry` with `--format json` through the
-  Phase 5 `jq` filter. Measured on trivy 0.74.0 with a synthetic password in a `.tf` file
-  and a Dockerfile, the table output and the unfiltered JSON both printed it, because each
-  finding quotes the lines it was raised on. The filter keeps the check id, severity,
-  title, resource and line range, and nothing quoted from the file.
+  Phase 2 `jq` filter, and `trivy … --disable-telemetry` with `--format json` through a
+  `jq` filter: Phase 5's for `trivy config`, and for Phase 3's `trivy fs --scanners vuln`
+  this one, which keeps the advisory fields and drops the rest
+  (`jq -c '{targets: ([.Results[]?] | length)}, (.Results[]? | .Target as $t | .Vulnerabilities[]? | {Target: $t, VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Severity})'`).
+  Phase 5's filter reads only `.Misconfigurations[]`, so a dependency scan sent through it
+  prints a `targets` line and no advisory at all. Measured on trivy 0.74.0 with a synthetic
+  password in a `.tf` file and a Dockerfile, the table output and the unfiltered JSON both
+  printed it, because each finding quotes the lines it was raised on. Phase 5's filter keeps
+  the check id, severity, title, resource and line range, and nothing quoted from the file.
 - **Always offline, and trivy's offline flags are per subcommand.** Measured on trivy
   0.74.0, `trivy config` rejects `--skip-db-update` and `--offline-scan` as unknown flags
   and exits 1, so one flag list for every trivy call breaks Phase 5. A run without
@@ -1016,7 +1036,8 @@ database was, whether it touched the network, how long it took, and how it ended
   `unshare -rn "<forgeward-root>/scripts/forgeward-scan.sh" trivy config …`, as Phase 5
   shows. Measured, every outbound connection then failed, DNS included, the scan reported
   the same local findings as an unisolated run, and each remote module failed to load;
-  Phase 5's filter prints each as `module not loaded:` with its location. Name those
+  Phase 5's filter prints each as `module not loaded:` with its location, or with a fixed
+  note where trivy gave none. Name those
   modules as unscanned. Where `unshare -rn` fails
   (macOS, or Linux with unprivileged user namespaces off), leave Terraform out with
   `--misconfig-scanners azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible`,
@@ -1049,7 +1070,9 @@ database was, whether it touched the network, how long it took, and how it ended
   had no offline database and exited before any analysis. Reachability stays **unknown**,
   as Phase 3 says. A language a later release adds is not covered by this list, so read the
   help of a new version before trusting it. Never `--serve`, which opens a local web
-  server. The wrapper enforces none of this; TODOS.md has the entry.
+  server. The wrapper refuses `--serve`, any `--call-analysis` value, `--experimental-call-analysis`,
+  `scan image` and any first word other than `scan` or a flag (so `fix`); the `--no-call-analysis`
+  flags above are what turn off analysis a language may run by default, and stay in the recipe.
 - **Never install a scanner from a command the repository provides** — a `Makefile`
   target, a setup script, a README instruction. Use what is on the machine, or record it
   as SKIPPED.
