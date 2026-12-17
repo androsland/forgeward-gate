@@ -48,6 +48,16 @@ anything changed.
 - **Cannot see, the cost of `--standard`:** a known-vulnerable dependency added under a
   standard gate goes unflagged until a later full or auto run, or a separate scanner such
   as Dependabot.
+- **Supplemental assurance never certifies a fallback run.** `forgeward_assurance.py`
+  requires every local and independent reviewer row to be a complete pass, because an
+  approval names every required coverage ID and an auto fallback's PASS leaves one
+  unreviewed. This also closes the security twin that 0.44.0 shipped. Under standard and
+  full a PASS already implies every row is a complete pass, so only auto fallback runs
+  are newly refused. (gstack `/review` with the Codex structured pass, 2026-12-17)
+- **A statement may not list one ID as both completed and denied.** The parser refuses
+  it for every reviewer, because `complete_pass` reads `completed` alone and a
+  contradictory PASS reply earned the full tier, the lookup's included. An older report
+  holding such a reply no longer verifies. (same review)
 
 ## DECISION — `auto` is the default gate profile: security runs unless it is known unavailable or refuses in a structured form
 

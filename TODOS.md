@@ -2354,6 +2354,30 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   real case that motivated the lane, WebbingCy/webbing-api PR #14, needs its own re-gate
   under 0.45.0 `--standard` in that repository. (0.45.0 advisory lane, 2026-12-17)
   **Priority:** P2
+- **The carry to a later run trusts a row that its own run did not credit, in one
+  case.** `creditable_refusal` (security) and `advisories_refusal` (the lookup) judge a
+  row alone, and `account()` accepts an empty client reason, so a row whose only stated
+  reason is an engine diagnostic (a failed screen, invalid result fields) passes them.
+  The run's own credit also checks the client's reason and the retained output, so it
+  refuses that row, but `carry_limits` carries its denial to the next same-model auto
+  run, which defers the check and can end STANDARD_PASS. Never a PASS. A fix records the
+  client's reason on the row, which changes every report's bytes, so it is its own
+  change. Related, same cause: a client reason that is literally
+  `mandatory capability unavailable` or `missing coverage <id>` is filtered out as an
+  engine note, and an otherwise valid refusal reads INCOMPLETE. (Codex edge-case and
+  structured passes in gstack `/review` of the advisory lane, 2026-12-17) **Priority:** P3
+- **An unavailable row carries every coverage ID it left out, denied or not.**
+  `carry_limits` turns each missing ID of an `unavailable` row into an unavailable
+  observation for the next run, so a reviewer that denied one check and merely skipped
+  another makes the skipped one unachievable next time, under every profile, until an
+  explicit observation overrides it. Predates 0.45.0, which narrowed it for the lookup
+  only. Carry the row's `denied` IDs instead. (same review) **Priority:** P3
+- **No test compares a report with supply-chain required against an older engine.**
+  The byte-identity tests compare plans and reports only where supply-chain is not
+  required; with it, `test_with_supply_chain_only_the_lane_changes` compares plans alone.
+  A full-profile report differs from 0.43.0's only by the supply-chain rubric digest and
+  the plan id, so a comparison normalizing those two would pin that full is otherwise
+  unchanged. (gstack `/review` of the advisory lane, 2026-12-17) **Priority:** P4
 - **A `security` marker field that is empty or not a string reads as absent.** The
   hooks' `marker_get` returns empty for an empty string, and for a number, array,
   object or null too (jq's `strings`, Python's `isinstance` check), so a hand-edited

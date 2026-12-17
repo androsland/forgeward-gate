@@ -236,8 +236,11 @@ TESTING VERDICT: PASS
 
 The statement may carry one more key, `denied`: an array of coverage IDs from the
 reviewer's own required set, or `launch` or `read`, naming the mandatory capability the
-runtime denied it. It is optional for every reviewer and changes nothing for any
-reviewer except an auto plan's `security` (see Auto profile). Omit it otherwise.
+runtime denied it. A denied ID never also appears in `completed`: the engine refuses a
+statement that lists one in both, because the pass is computed from `completed`. The key
+is optional for every reviewer and changes nothing for any reviewer except an auto
+plan's `security` and supply-chain's denial of `supply-chain.advisories` (see Auto
+profile). Omit it otherwise.
 
 Reserve the uppercase FORGEWARD prefix and verdict lines for these records.
 Only include coverage actually examined, including a reasoned inapplicability
@@ -245,7 +248,9 @@ when the rubric explicitly allows that result. A limitation is a nonempty
 description of a gap. Optional limitations can coexist with complete coverage.
 For mandatory gaps omit the unmeasured IDs. Explicitly state why work stopped.
 Use the rubric’s actual verdict or its required absence. Never append a
-verdict to a refusal. Findings have the four nonempty fields shown and use
+verdict to a refusal, with one exception: a supply-chain reply that denies only
+`supply-chain.advisories` still ends with its verdict on the other four checks
+(see Auto profile). Findings have the four nonempty fields shown and use
 Critical, High, Medium, Low or Informational. Include all findings. Never store
 credentials, raw tool logs or private data. If a reply cannot be transferred
 safely, withhold it and record a reason.
@@ -421,7 +426,12 @@ The fallback credits the lookup in two cases only:
   exactly the other four, with no `denied` and no other diagnostic.
 
 A carried denial of the lookup follows the security rules: only to auto, only from the
-same runtime and model, and only from a reply that run could have credited.
+same runtime and model, and only from a row with the creditable shape. That shape is
+judged from the row alone, which cannot tell the client's reason from an engine
+diagnostic, so a row whose client reason was empty and whose only other note is a
+diagnostic is carried although its run did not credit it. The security carry has the
+same gap. The result is at most a deferred lookup and a `STANDARD_PASS` on the next auto
+run, never a `PASS`.
 
 The report gains `advisories` beside `security`, for auto plans that carry the entry,
 with `status` `passed`, `refused`, `known-unavailable` or null. The run earns `PASS`

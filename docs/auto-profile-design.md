@@ -347,3 +347,7 @@ standard IDs in `test/gate-parity-test.py`.
 | auto without supply-chain: plan, preview, reports and marker match 0.44.0 | `test_auto_without_supply_chain_matches_the_0_44_0_engine` |
 | standard and full without supply-chain still match 0.43.0 and 0.42.1 | `test_explicit_standard_and_full_match_the_0_43_0_engine`, H1 in `gate-incremental-test.py` |
 | markers read across 0.44.0 and 0.45.0 both ways | `gate-profiles-test.sh` |
+| a statement listing one ID as completed and denied never passes, any reviewer, any profile | `test_a14_a_denied_id_is_never_also_completed` |
+| a lookup claimed although the plan deferred it earns nothing | `test_a15_a_lookup_claimed_under_a_skip_earns_nothing` |
+| supplemental assurance refuses a run whose security review or lookup fell back | `test_a14_assurance_never_certifies_a_lane_check_nobody_completed` |
+| the conformance matrix keeps the lane's exemptions to well-formed auto samples | `test_a_denied_lookup_is_a_standard_sample_with_one_gap` |

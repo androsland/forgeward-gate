@@ -755,7 +755,8 @@ one JSON object with `plan_id`, `reviewer`, `completed` (array of IDs actually
 assessed), `limitations` (array of gap descriptions) and `findings` (array of
 all findings, each with severity, location, issue and fix). A reviewer whose
 mandatory capability the runtime denied may add `denied`, an array naming the
-coverage IDs of its own required set, or `launch` or `read`. No code fences.
+coverage IDs of its own required set, or `launch` or `read`, none of them also in
+`completed`. No code fences.
 Explain an assessed inapplicable surface explicitly. Omit unmeasured mandatory
 IDs even if the rubric calls for PASS. State any refusal and never invent a
 verdict. Redact sensitive values. See the contract for the field types.

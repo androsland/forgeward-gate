@@ -433,9 +433,9 @@ def creditable_refusal(row):
 
     The refusal shape, launched by its own run, with exactly one nonempty reason of
     the client's beside the engine's two notes. Any other diagnostic on the row, such
-    as a failed screen or a duplicate agent id, disqualifies it. The credit and the
-    carry to a later run both use it, so a denial the run could not credit never
-    reaches a later plan.
+    as a failed screen or a duplicate agent id, disqualifies it, except where the
+    client's own reason was empty and the diagnostic stands in its place: the row alone
+    cannot tell them apart. The credit and the carry to a later run both use it.
     """
     stated = [m for m in row["reasons"] if m not in REFUSAL_NOTES]
     return (refusal_row(row) and row["agent_id"] is not None and "reused" not in row and
@@ -593,9 +593,12 @@ def returned(row, output, plan_id, checks):
     require(set(completed) <= set(checks), "unexpected coverage")
     row["completed"] = completed
     if "denied" in statement:
-        # Optional for every reviewer. Only an auto plan's security row ever reads it.
+        # Optional for every reviewer. An auto plan reads it on the security row and on
+        # supply-chain's denial of the advisory lookup.
         denied = strings(statement["denied"], "denied coverage", field=True)
         require(set(denied) <= set(checks) | {"launch", "read"}, "unexpected denied coverage")
+        # complete_pass reads completed alone, so a check both denied and completed would pass.
+        require(not set(denied) & set(completed), "denied coverage also completed")
         row["denied"] = denied
     missing = sorted(set(checks) - set(completed))
     if missing:

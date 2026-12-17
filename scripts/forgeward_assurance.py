@@ -62,6 +62,8 @@ def attestation(approval, path, signature, local, gate):
     independent = gate.recompute(signed["bundle"], approval["plan_id"], bundle=True)
     require(independent["decision"] == "PASS",
             "independent evidence decision " + independent["decision"])
+    require(all(row["complete_pass"] for row in independent["reviewers"]),
+            "independent evidence lacks a complete pass of every required reviewer")
     previous = {row["agent_id"] for row in local["reviewers"]}
     require(all(row["agent_id"] not in previous for row in independent["reviewers"]),
             "independent evidence reused local receipt")
@@ -78,6 +80,10 @@ def assess(args, raw, gate):
     local = gate.recompute(saved, approval.get("plan_id"))
     require(saved["authorized"] and local["decision"] == "PASS",
             "local gate did not authorize this run")
+    # The approval names every required coverage ID, and an auto fallback's PASS leaves a
+    # vulnerability-review check that nobody completed.
+    require(all(row["complete_pass"] for row in local["reviewers"]),
+            "local evidence lacks a complete pass of every required reviewer")
     plan = local["plan"]
     needs_signature = check_approval(approval, plan)
     require(bool(args.attestation) == bool(args.signature) == needs_signature,

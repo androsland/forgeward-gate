@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -524,6 +525,42 @@ class AdvisoriesLane(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertFalse(policy.advisories_refusal(dict(row, **change)))
 
+    def test_a14_a_denied_id_is_never_also_completed(self):
+        # Pre-fix control: a returned PASS listing the lookup both completed and denied
+        # earned the full tier.
+        plan = auto_plan()
+        everything = plan["required"]["supply-chain"]
+        report = evaluate(plan, advisories_refused(plan, state="returned", reason="", completed=everything))
+        self.assertNotEqual(report["decision"], "PASS", report["reasons"])
+        self.assertIsNone(report["advisories"]["status"])
+        self.assertIn("supply-chain — denied coverage also completed", report["reasons"])
+        # The same contradiction on any reviewer and under every profile.
+        for profile in ("standard", "full"):
+            plan = auto_plan(profile)
+            rest = plan["required"]["supply-chain"]
+            for name, result in (
+                    ("supply-chain", advisories_refused(plan, state="returned", reason="", completed=rest,
+                                                        denied=[rest[0]])),
+                    ("security", None)):
+                if name == "security":
+                    if "security" not in plan["required"]:
+                        continue
+                    result = fixtures.all_pass(plan)
+                    fixtures.review(result, "security")["output"] = fixtures.returned_output(
+                        plan, "security", completed=["security"], denied=["security"])
+                with self.subTest(profile=profile, reviewer=name):
+                    report = evaluate(plan, result)
+                    self.assertNotEqual(report["decision"], "PASS", report["reasons"])
+                    self.assertIn(name + " — denied coverage also completed", report["reasons"])
+
+    def test_a15_a_lookup_claimed_under_a_skip_earns_nothing(self):
+        # The plan recorded the lookup unavailable and asked for the other four. A reply
+        # claiming all five neither passes the lookup nor counts as the deferred pass.
+        plan = auto_plan(capabilities=observed("auto", **advisories_restricted()))
+        self.assertEqual(plan["conditional"]["advisories"]["preflight"], "skip")
+        result = advisories_deferred(plan, completed=plan["required"]["supply-chain"])
+        self.assert_lane(plan, result, "INCOMPLETE", "passed", None)
+
 
 class AutoRepo(inc.Repo):
     """Real Git, real engine, the real hooks and the writer."""
@@ -761,6 +798,34 @@ class AutoRepo(inc.Repo):
         marker = self.marker_json()
         self.assertEqual(marker["security"], "known-unavailable")
         self.assertIn("supply-chain", marker["fired"].split(","))
+
+    def test_a14_assurance_never_certifies_a_lane_check_nobody_completed(self):
+        # Pre-fix control: an auto fallback's aggregate PASS was enough, so assurance listed
+        # a refused lookup, or a refused security review, among the declared coverage.
+        for label, make, satisfied in (("both passed", fixtures.all_pass, True),
+                                       ("security refused", refused, False),
+                                       ("lookup refused", advisories_refused, False)):
+            with self.subTest(case=label):
+                if self.marker.exists():
+                    self.marker.unlink()
+                run = self.start(profile="auto", flags=())
+                report, _, _ = self.finish_text(run, "PASS", make(run.plan))
+                self.assertEqual(report["marker"], "PASS" if satisfied else "STANDARD_PASS")
+                raw = (run.directory / "report.json").read_bytes()
+                approval = dict(schema=1, plan_id=policy.digest(run.plan),
+                                report_sha256=hashlib.sha256(raw).hexdigest(), producer=None,
+                                public_key=None, expires_at=int(time.time()) + 1800,
+                                minimum={key: "declared" for checks in run.plan["required"].values()
+                                         for key in checks})
+                data = json.dumps(approval, sort_keys=True).encode()
+                path = self.root / "approval.json"
+                path.write_bytes(data)
+                out, _ = self.call(inc.GATE + ["assure", str(path), hashlib.sha256(data).hexdigest(), "--json"],
+                                   raw, int(not satisfied))
+                result = json.loads(out)
+                self.assertIs(result["satisfied"], satisfied, result)
+                if not satisfied:
+                    self.assertIn("complete pass of every required reviewer", result["reason"])
 
     def test_12_the_hooks_check_the_field_only_for_consistency(self):
         run = self.start(profile="auto")
@@ -1134,6 +1199,35 @@ class AutoConformance(unittest.TestCase):
                 forged = dict(json.loads(json.dumps(observation)), **change)
                 with self.assertRaisesRegex(ValueError, "inconsistent PASS"):
                     self.row(forged, "forged")
+        # The excused supply-chain row still needs its verdict and every one of its coverage
+        # entries. The verdict and missing-entry cases are pre-fix controls; an unevidenced
+        # entry was already refused and pins that the exemption never reaches it.
+        for label, sample in (("refused", observation), ("known", known)):
+            forged = []
+            failed = json.loads(json.dumps(sample))
+            next(r for r in failed["reviewers"] if r["name"] == "supply-chain")["verdict"] = "FAIL"
+            forged.append(("a FAIL verdict", failed))
+            for key in ("supply-chain.identity", ADVISORIES):
+                missing = json.loads(json.dumps(sample))
+                del missing["coverage"][key]
+                forged.append(("no " + key, missing))
+            unproven = json.loads(json.dumps(sample))
+            unproven["coverage"]["supply-chain.lockfile"]["evidenced"] = False
+            forged.append(("an unevidenced lockfile", unproven))
+            for case, data in forged:
+                with self.subTest(sample=label, case=case):
+                    with self.assertRaisesRegex(ValueError, "inconsistent PASS"):
+                        self.row(data, "forged")
+            # Pre-fix control: a standard-shaped sample (no security outcome, row or coverage)
+            # carrying an advisories field gets none of the lane's exemptions. Without the
+            # security row removed it fails the coverage check instead, which tests nothing here.
+            unmarked = json.loads(json.dumps(sample))
+            del unmarked["security"]
+            del unmarked["coverage"]["security"]
+            unmarked["reviewers"] = [r for r in unmarked["reviewers"] if r["name"] != "security"]
+            with self.subTest(sample=label, case="no security outcome"):
+                with self.assertRaisesRegex(ValueError, "inconsistent PASS sample"):
+                    self.row(unmarked, "forged")
 
     def test_the_exemptions_stay_with_their_own_case(self):
         refusal = self.write(refused)

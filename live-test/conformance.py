@@ -252,12 +252,12 @@ def matrix(paths, match=None, host=False):
             uncredited = {"security"} if auto and status != "passed" else set()
             # A credited advisory lookup leaves its one ID unevidenced and supply-chain short of a complete pass.
             excused = set()
-            if "advisories" in obs and lookup != "passed":
+            if auto and "advisories" in obs and lookup != "passed":
                 uncredited.add(policy.ADVISORIES)
                 excused.add("supply-chain")
             # A reviewer known unavailable at preflight was never launched, so it has no receipt.
             unlaunched = {"security"} if auto and status == "known-unavailable" else set()
-            if lookup == "known-unavailable":
+            if auto and lookup == "known-unavailable":
                 unlaunched.add(policy.ADVISORIES)
             if auto and obs["decision"] == "PASS":
                 require(all(s in policy.SECURITY_STATUSES for s in statuses) and
@@ -266,11 +266,15 @@ def matrix(paths, match=None, host=False):
                         obs.get("marker") == ("PASS" if all(s == "passed" for s in statuses) else "STANDARD_PASS"),
                         "inconsistent PASS sample")
                 if "advisories" in obs:
+                    # The excused row still ends PASS, and its coverage names all five checks.
                     lane = [row for row in obs.get("reviewers") or () if isinstance(row, dict) and
                             row.get("name") == "supply-chain"]
                     shape = {"passed": "returned", "refused": "unavailable", "known-unavailable": "returned"}
+                    entries = obs.get("coverage") if isinstance(obs.get("coverage"), dict) else {}
                     require(len(lane) == 1 and lane[0].get("state") == shape[lookup] and
-                            lane[0].get("receipt") is True, "inconsistent PASS sample")
+                            lane[0].get("receipt") is True and lane[0].get("verdict") == "PASS" and
+                            all(key in entries for key in policy.OTHER_SUPPLY + (policy.ADVISORIES,)),
+                            "inconsistent PASS sample")
                 # Exactly one security row, in the state and with the receipt its status implies.
                 own = [row for row in obs.get("reviewers") or () if isinstance(row, dict) and
                        row.get("name") == "security"]

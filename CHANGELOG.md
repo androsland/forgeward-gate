@@ -32,6 +32,16 @@
   reviewer passed. Markers read across 0.44.0 and 0.45.0 in both directions.
 - The local host launches supply-chain with its IDs less a deferred lookup, and labels a
   supply-chain reply `unavailable` when its own statement names a denied capability.
+- **Fixed:** a reviewer statement listing the same coverage ID as both `completed` and
+  `denied` is refused, for every reviewer. A contradictory PASS reply used to earn a
+  complete pass, and under auto the full tier.
+- **Fixed:** supplemental assurance (`forgeward-gate.py assure`) requires a complete pass
+  from every required reviewer, locally and in independent evidence. An auto fallback
+  run, whether security or the lookup was refused or known unavailable, no longer
+  satisfies an approval; that includes the security fallback 0.44.0 introduced.
+- The live conformance matrix requires an excused supply-chain row to end PASS and its
+  sample to carry all five supply-chain coverage entries, and grants the lane's
+  exemptions to auto samples only.
 
 ### Compatibility
 
