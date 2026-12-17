@@ -38,7 +38,7 @@ fail() {
   printf 'not ok - %s\n  exit=%s\n  stdout=%s\n  stderr=%s\n' "$1" "$RC" "$OUT" "$ERR" >&2
   exit 1
 }
-notice() { [[ "$1" == *STANDARD_PASS* && "$1" == *'vulnerability review'* && "$1" == *ASAP* && "$1" == *--full* ]]; }
+notice() { [[ "$1" == *STANDARD_PASS* && "$1" == *'vulnerability review, dependency advisories included,'* && "$1" == *ASAP* && "$1" == *--full* ]]; }
 point_at_head() {
   BRANCH="$(git branch --show-current)"
   TIP="$(git rev-parse HEAD)"
@@ -271,4 +271,53 @@ fast_hooks PASS 'a full receipt with security=passed'
 set_security -
 fast_hooks PASS 'a full receipt without the field'
 
-printf 'ok - standard and full gate profiles across writer, lifecycle hooks and pre-push\n'
+# 0.45.0: the dependency advisory lookup joins the vulnerability review. The marker keeps one
+# `security` field for the whole review, so an auto run whose security reviewer passed and whose
+# advisory lookup was refused writes a fallback that fires supply-chain and leaves security out.
+mint_run
+capture "$WRITE" "$BASE_REF" privacy,compliance,supply-chain "$BASE" "$TIP" "$RUN" standard refused
+[ "$RC" -eq 0 ] && auto_notice "$ERR" 'refused on this run' || fail 'writer takes a lookup fallback'
+push_check "$REF"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && auto_notice "$ERR" 'refused on this run' || fail 'pre-push reminds for a lookup fallback'
+for mode in expansion prompt-submit pretooluse; do
+  case "$mode" in
+    expansion) fields='"hook_event_name":"UserPromptExpansion","command_name":"ship","prompt":"/ship"' ;;
+    prompt-submit) fields='"hook_event_name":"UserPromptSubmit","prompt":"$ship","session_id":"s","turn_id":"t"' ;;
+    pretooluse) fields='"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git push"}' ;;
+  esac
+  capture "$CHECK" "$mode" <<< "{\"cwd\":$JSON_CWD,$fields}"
+  [ "$RC" -eq 0 ] && auto_notice "$OUT" 'refused on this run' || fail "$mode reminds for a lookup fallback"
+done
+# The lane never widens what a marker may claim: security stays out of every STANDARD_PASS.
+capture "$WRITE" "$BASE_REF" privacy,security,compliance,supply-chain "$BASE" "$TIP" "$RUN" standard refused
+[ "$RC" -eq 64 ] && [[ "$ERR" == *'Only full requires and accepts security'* ]] || fail 'writer refuses security in a lookup fallback'
+
+# Markers read across 0.44.0 and this release in both directions: the fields and the
+# consistency check are unchanged, so neither side's hooks need the other's writer.
+V044=e2da78f1769103775e9ad9956ccf15704dc744e3
+git -C "$PLUGIN" cat-file -e "$V044^{commit}" 2>/dev/null \
+  || { echo "gate-profiles-test: 0.44.0 ($V044) is missing from this clone: run git fetch --unshallow" >&2; exit 1; }
+mkdir -p "$TMP/v044"
+git -C "$PLUGIN" archive "$V044" scripts | tar -x -C "$TMP/v044" || fail 'extract the 0.44.0 scripts'
+OLD="$TMP/v044/scripts"
+for pair in "$OLD/forgeward-write-marker.sh|$PREPUSH|$CHECK|0.44.0 marker, current hooks" \
+            "$WRITE|$OLD/forgeward-pre-push.sh|$OLD/forgeward-gate-check.sh|current marker, 0.44.0 hooks"; do
+  IFS='|' read -r writer prepush check label <<< "$pair"
+  for status in refused known-unavailable not-requested; do
+    mint_run
+    capture "$writer" "$BASE_REF" privacy,compliance,supply-chain "$BASE" "$TIP" "$RUN" standard "$status"
+    [ "$RC" -eq 0 ] && [[ "$OUT" == *'STANDARD_PASS marker written'* ]] || fail "$label: write security=$status"
+    FORGEWARD_SECRET_SCAN=skip capture "$prepush" origin example.invalid <<< "$REF"
+    [ "$RC" -eq 0 ] && [ -z "$OUT" ] && [[ "$ERR" == *STANDARD_PASS* && "$ERR" != *'PUSH BLOCKED'* ]] \
+      || fail "$label: pre-push allows security=$status"
+    capture "$check" pretooluse <<< "{\"cwd\":$JSON_CWD,\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push\"}}"
+    [ "$RC" -eq 0 ] && [[ "$OUT" == *STANDARD_PASS* && "$OUT" != *deny* ]] || fail "$label: editor hook allows security=$status"
+  done
+  mint_run
+  capture "$writer" "$BASE_REF" privacy,security,compliance,supply-chain "$BASE" "$TIP" "$RUN" full
+  [ "$RC" -eq 0 ] || fail "$label: write a full marker"
+  FORGEWARD_SECRET_SCAN=skip capture "$prepush" origin example.invalid <<< "$REF"
+  [ "$RC" -eq 0 ] && [[ "$ERR" != *STANDARD_PASS* ]] || fail "$label: pre-push allows a full marker quietly"
+done
+
+printf 'ok - standard and full gate profiles across writer, lifecycle hooks and pre-push, 0.44 and 0.45\n'

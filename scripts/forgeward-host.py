@@ -97,9 +97,12 @@ def unstarted(name, reason):
 
 
 def launched(plan):
-    """The required reviewers the plan decides to run. A reused result is never relaunched."""
+    """The required reviewers the plan decides to run, each with the IDs it is asked for.
+
+    A reused result is never relaunched, and a deferred lane check is never asked for.
+    """
     reused = policy.reused_names(plan) | policy.skipped_names(plan)
-    return {name: ids for name, ids in plan["required"].items() if name not in reused}
+    return {name: policy.launch_coverage(plan, name) for name in plan["required"] if name not in reused}
 
 
 def skipped_reviews(plan):
@@ -139,9 +142,9 @@ def collect(args, baseline, scope, runtime, operator, partial):
         return undispatched(plan, *stopped), None
     if plan["requested"]["model"] is None:
         return undispatched(plan, "launch-failed", request["selection"]), None
-    # A skipped reviewer's denial is the plan's own record, and the fallback covers it.
-    denied = {k for k, v in plan["capabilities"].items() if v["state"] == "unavailable"
-              and not (k in policy.skipped_names(plan))}
+    # A skipped reviewer's or deferred check's denial is the plan's own record, and the fallback covers it.
+    covered = policy.skipped_names(plan) | policy.deferred_ids(plan)
+    denied = {k for k, v in plan["capabilities"].items() if v["state"] == "unavailable" and k not in covered}
     launch = launched(plan)
     if not launch:
         args._skipped_reviews = skipped_reviews(plan)

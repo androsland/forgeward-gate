@@ -434,7 +434,7 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${remote_ref:-}
         known-unavailable)
           printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
         *)
-          printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review is missing. Run /forgeward:gate --full ASAP.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
+          printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
       esac ;;
     *) blocked+=("$rbranch @ ${local_sha:0:12}") ;;
   esac

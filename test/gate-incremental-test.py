@@ -847,6 +847,9 @@ class Incremental(Repo):
                 ["git", "-C", str(ROOT), "show", H1_COMMIT + ":" + name], env=self.env))
             path.chmod(0o755 if meta.startswith("100755") else 0o644)
         legacy = [sys.executable, "-I", "-B", "-S", str(old / "scripts/forgeward-gate.py")]
+        # Compared where the policy agrees: 0.45.0 changed a standard plan that requires
+        # supply-chain on purpose, and gate-auto-test.py's AutoByteIdentity pins that change.
+        request = self.request(skip={"data-migration": "absent", "supply-chain": "absent"})
         for label, fail, expected in (("pass", (), "PASS"), ("fail", ("targeted",), "FAIL")):
             with self.subTest(case=label):
                 out, _ = self.call([WRITER, "--revoke", self.head])
@@ -857,11 +860,13 @@ class Incremental(Repo):
                     directory = Path(tempfile.mkdtemp(prefix="run.", dir=str(self.runs)))
                     (directory / "snapshot").write_bytes(baseline)
                     self.call(command + ["preflight", str(directory), "main", self.base, self.head, run,
-                                         "standard"], json.dumps(self.request()).encode())
+                                         "standard"], json.dumps(request).encode())
                     pairs.append(directory)
                 plans = [(d / "plan.json").read_bytes() for d in pairs]
                 self.assertEqual(plans[0], plans[1])
                 plan = json.loads(plans[0])
+                self.assertNotIn("supply-chain", plan["required"])
+                self.assertGreater(len(plan["required"]), 3)
                 raw = json.dumps(evidence(plan, fail=fail)).encode()
                 run_file = self.repo / ".git/forgeward-gate-runs" / self.head
                 held = run_file.read_bytes()

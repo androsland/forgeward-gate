@@ -19,6 +19,9 @@ CONDITIONAL = ("accessibility", "ai-output", "api-contract", "data-migration",
                "performance", "privacy", "seo", "supply-chain", "targeted")
 CLASSES = ("money", "gate", "auth", "secret")
 SUPPLY = ("identity", "licensing", "advisories", "install", "lockfile")
+# The dependency advisory lookup is part of the vulnerability review: standard defers it with
+# security, and auto's fallback credits a denial of it as it credits one of security.
+ADVISORIES = "supply-chain.advisories"
 BLOCKING = ("Critical", "High")
 SEVERITIES = BLOCKING + ("Medium", "Low", "Informational")
 OID = re.compile(r"[a-f0-9]{40}(?:[a-f0-9]{24})?")
@@ -205,7 +208,8 @@ def requirements(request, profile):
     else:
         require(not classes, "cannot skip classified targeted work")
     if "supply-chain" in names:
-        required["supply-chain"] = ["supply-chain." + c for c in SUPPLY]
+        required["supply-chain"] = [i for i in ("supply-chain." + c for c in SUPPLY)
+                                    if profile != "standard" or i != ADVISORIES]
     return required
 
 
@@ -361,8 +365,10 @@ def reused_names(plan):
 
 
 SECURITY_STATUSES = ("passed", "refused", "known-unavailable")
-# The fixed statement an auto plan carries when security is not known unavailable.
+# The fixed statement an auto plan carries when a lane check is not known unavailable.
 SECURITY_LAUNCH = "Not known unavailable"
+# The checks auto's fallback may credit: the vulnerability review, in two reviewers.
+LANE = ("security", ADVISORIES)
 
 
 def security_conditional(plan):
@@ -377,10 +383,28 @@ def skipped_names(plan):
     return {"security"} if conditional and conditional["preflight"] == "skip" else set()
 
 
+def advisories_conditional(plan):
+    """Auto's recorded advisory-lookup decision, or None when the plan carries none."""
+    conditional = plan.get("conditional")
+    return conditional.get("advisories") if isinstance(conditional, dict) else None
+
+
+def deferred_ids(plan):
+    """The coverage IDs a launched reviewer is not asked for, because the plan knows they are unavailable."""
+    conditional = advisories_conditional(plan)
+    return {ADVISORIES} if conditional and conditional["preflight"] == "skip" else set()
+
+
+def launch_coverage(plan, name):
+    """The coverage IDs to give a launched reviewer: its required IDs less the deferred ones."""
+    return [key for key in plan["required"][name] if key not in deferred_ids(plan)]
+
+
 def report_fields(plan):
     """The exact top-level fields a historical report of this plan carries."""
     return (HISTORICAL + (" reusable" if plan.get("reuse") is not None else "") +
-            (" security" if plan["profile"] == "auto" else ""))
+            (" security" if plan["profile"] == "auto" else "") +
+            (" advisories" if advisories_conditional(plan) is not None else ""))
 
 
 def named_denied(row):
@@ -409,13 +433,55 @@ def creditable_refusal(row):
 
     The refusal shape, launched by its own run, with exactly one nonempty reason of
     the client's beside the engine's two notes. Any other diagnostic on the row, such
-    as a failed screen or a duplicate agent id, disqualifies it. The credit and the
-    carry to a later run both use it, so a denial the run could not credit never
-    reaches a later plan.
+    as a failed screen or a duplicate agent id, disqualifies it, except where the
+    client's own reason was empty and the diagnostic stands in its place: the row alone
+    cannot tell them apart. The credit and the carry to a later run both use it.
     """
     stated = [m for m in row["reasons"] if m not in REFUSAL_NOTES]
     return (refusal_row(row) and row["agent_id"] is not None and "reused" not in row and
             len(stated) == 1 and bool(stated[0].strip()))
+
+
+# The notes the engine itself adds to a supply-chain row whose reviewer denied the lookup.
+ADVISORIES_NOTES = ("mandatory capability unavailable", "missing coverage " + ADVISORIES)
+OTHER_SUPPLY = tuple(sorted("supply-chain." + c for c in SUPPLY if c != "advisories"))
+
+
+def advisories_refusal(row):
+    """A supply-chain row whose reviewer denied the advisory lookup and passed the rest, judged from the row alone.
+
+    The client labelled it unavailable; the reviewer's statement denies exactly the lookup,
+    completed every other supply-chain ID, kept at least one limitation and ended PASS with
+    no Critical or High finding. Launched by its own run, not reused, with exactly one
+    nonempty reason of the client's beside the engine's two notes. The credit and the carry
+    to a later run both use it, as creditable_refusal is used for security.
+    """
+    stated = [m for m in row["reasons"] if m not in ADVISORIES_NOTES]
+    return (row["reviewer"] == "supply-chain" and row["state"] == "unavailable" and
+            row["verdict"] == "PASS" and row.get("denied") == [ADVISORIES] and
+            tuple(sorted(row["completed"])) == OTHER_SUPPLY and bool(row["limitations"]) and
+            not any(f["severity"] in BLOCKING for f in row["findings"]) and
+            row["agent_id"] is not None and "reused" not in row and
+            len(stated) == 1 and bool(stated[0].strip()))
+
+
+def deferred_pass(row):
+    """A supply-chain row that passed every check but the lookup the plan deferred, and claims nothing more."""
+    return (row["reviewer"] == "supply-chain" and row["state"] == "returned" and
+            row["verdict"] == "PASS" and "denied" not in row and
+            tuple(sorted(row["completed"])) == OTHER_SUPPLY and
+            not any(f["severity"] in BLOCKING for f in row["findings"]) and
+            row["agent_id"] is not None and "reused" not in row and
+            row["reasons"] == ["missing coverage " + ADVISORIES])
+
+
+def observation_of(observation):
+    """One operator-supplied capability observation, validated and returned unchanged."""
+    fields(observation, "state reason", "capability")
+    string(observation["reason"], "capability reason")
+    require(observation["state"] in ("available", "unknown", "unavailable"),
+            "invalid capability state")
+    return observation
 
 
 def make_plan(scope, request, rubrics, reuse_inputs=None):
@@ -442,31 +508,35 @@ def make_plan(scope, request, rubrics, reuse_inputs=None):
     for checks in required.values():
         ids.update(checks)
     supplied = request["capabilities"]
-    require(isinstance(supplied, dict) and set(supplied) <= ids, "unknown capability")
+    # Standard defers the lookup with the vulnerability review. An observation of it stays in
+    # the request as the operator gave it and binds nothing.
+    deferred = {ADVISORIES} if scope["profile"] == "standard" and "supply-chain" in required else set()
+    require(isinstance(supplied, dict) and set(supplied) <= ids | deferred, "unknown capability")
+    for key in set(supplied) - ids:
+        observation_of(supplied[key])
     capabilities = {}
     for key in sorted(ids):
-        observation = supplied.get(key, dict(state="unknown", reason="No observation"))
-        fields(observation, "state reason", "capability")
-        string(observation["reason"], "capability reason")
-        require(observation["state"] in ("available", "unknown", "unavailable"),
-                "invalid capability state")
-        capabilities[key] = observation
+        capabilities[key] = observation_of(supplied.get(key, dict(state="unknown", reason="No observation")))
     if model is None:
         capabilities["launch"] = dict(state="unavailable", reason=request["selection"])
     auto = scope["profile"] == "auto"
-    # Auto's fallback covers a security denial, so it never makes coverage unachievable.
-    states = [v["state"] for k, v in capabilities.items() if not (auto and k == "security")]
+    # Auto's fallback covers a lane denial, so it never makes coverage unachievable.
+    states = [v["state"] for k, v in capabilities.items() if not (auto and k in LANE)]
     achievable = "no" if "unavailable" in states else "unknown" if "unknown" in states else "yes"
     plan = dict(scope, schema=SCHEMA, policy=POLICY, request=request, requested=requested,
                 required=required, rubrics=versions, capabilities=capabilities, achievable=achievable)
     if auto:
-        # Only auto plans carry the key, so a standard or full plan stays byte-identical.
-        known = capabilities["security"]
-        plan["conditional"] = dict(security=(
-            dict(preflight="skip", reason=known["reason"]) if known["state"] == "unavailable"
-            else dict(preflight="launch", reason=SECURITY_LAUNCH)))
+        # Only auto plans carry the key. The advisories entry appears only where supply-chain is
+        # required, so an auto plan without it is byte-identical to a 0.44 plan.
+        plan["conditional"] = {
+            key: (dict(preflight="skip", reason=capabilities[cap]["reason"])
+                  if capabilities[cap]["state"] == "unavailable"
+                  else dict(preflight="launch", reason=SECURITY_LAUNCH))
+            for key, cap in (("security", "security"), ("advisories", ADVISORIES)) if cap in capabilities}
     if reuse_inputs is not None:
-        # A plan without reuse inputs stays byte-identical to a 0.42 plan.
+        # Reuse inputs never change the rest of the plan. Identity with an older engine's plan
+        # holds only where the policy agrees: a 0.44 standard plan requiring supply-chain lists
+        # five IDs, so it no longer validates.
         check_reuse(reuse_inputs)
         plan["reuse"] = dict(inputs=reuse_inputs, decisions=reuse_decisions(plan, reuse_inputs))
     return plan
@@ -523,9 +593,12 @@ def returned(row, output, plan_id, checks):
     require(set(completed) <= set(checks), "unexpected coverage")
     row["completed"] = completed
     if "denied" in statement:
-        # Optional for every reviewer. Only an auto plan's security row ever reads it.
+        # Optional for every reviewer. An auto plan reads it on the security row and on
+        # supply-chain's denial of the advisory lookup.
         denied = strings(statement["denied"], "denied coverage", field=True)
         require(set(denied) <= set(checks) | {"launch", "read"}, "unexpected denied coverage")
+        # complete_pass reads completed alone, so a check both denied and completed would pass.
+        require(not set(denied) & set(completed), "denied coverage also completed")
         row["denied"] = denied
     missing = sorted(set(checks) - set(completed))
     if missing:
@@ -654,13 +727,21 @@ def check_reusable(plan, plan_id, reusable, reviewers):
                 "reusable result disagrees with its row")
 
 
-def marker_tier(plan, security=None):
-    """The writer's profile argument and the credited security status for a passing run."""
+def marker_tier(plan, security=None, advisories=None):
+    """The writer's profile argument and the credited vulnerability-review status for a passing run.
+
+    Under auto the status covers the whole lane: full only when security and, where the plan
+    carries it, the advisory lookup both passed; otherwise refused when either was refused on
+    this run, else known-unavailable. The marker keeps one field for the lane.
+    """
     if plan["profile"] != "auto":
         return plan["profile"], None
-    status = security["status"] if isinstance(security, dict) else None
-    require(status in SECURITY_STATUSES, "no credited security result")
-    return ("full" if status == "passed" else "standard"), status
+    outcomes = [security] + ([advisories] if advisories_conditional(plan) is not None else [])
+    statuses = [o["status"] if isinstance(o, dict) else None for o in outcomes]
+    require(all(s in SECURITY_STATUSES for s in statuses), "no credited security result")
+    if all(s == "passed" for s in statuses):
+        return "full", "passed"
+    return "standard", "refused" if "refused" in statuses else "known-unavailable"
 
 
 def security_outcome(plan, rows, sources, counts, outputs):
@@ -691,6 +772,46 @@ def security_outcome(plan, rows, sources, counts, outputs):
             counts[row["agent_id"]] == 1 and outputs.get("security") is not None):
         return dict(status="refused", reason=reason)
     return none
+
+
+def advisories_outcome(plan, rows, sources, counts, outputs):
+    """How an auto plan's advisory lookup ended: passed, refused, known-unavailable or None.
+
+    Credit needs the supply-chain reviewer's own statement (refused) or the plan's own
+    recorded skip beside a pass of every other supply-chain check (known-unavailable).
+    """
+    mine = [row for row in rows if row["reviewer"] == "supply-chain"]
+    none = dict(status=None, reason="Dependency advisory lookup not credited")
+    if len(mine) != 1 or len(sources["supply-chain"]) != 1:
+        return none
+    row = mine[0]
+    if row["complete_pass"]:
+        return dict(status="passed", reason="Dependency advisory lookup passed")
+    if counts[row["agent_id"]] != 1 or outputs.get("supply-chain") is None:
+        return none
+    review = sources["supply-chain"][0][1]
+    reason = review.get("reason") if isinstance(review, dict) else None
+    reason = reason if isinstance(reason, str) else ""
+    conditional = advisories_conditional(plan)
+    if conditional["preflight"] == "skip":
+        if deferred_pass(row):
+            return dict(status="known-unavailable", reason=conditional["reason"])
+        return none
+    if advisories_refusal(row) and set(row["reasons"]) <= set(ADVISORIES_NOTES) | {reason}:
+        return dict(status="refused", reason=reason)
+    return none
+
+
+# The PASS reason of an auto run whose fallback credited these reviewers' lane checks.
+FALLBACK_REASONS = {
+    ("security",): "All required reviewers except security passed with complete coverage. "
+                   "The vulnerability review could not run here.",
+    ("supply-chain",): "All required reviewers passed with complete coverage except "
+                       "supply-chain.advisories. The vulnerability review could not run here.",
+    ("security", "supply-chain"): "All required reviewers except security passed with complete "
+                                  "coverage except supply-chain.advisories. "
+                                  "The vulnerability review could not run here.",
+}
 
 
 def evaluate(plan, evidence, workspace="unchecked"):
@@ -865,20 +986,31 @@ def evaluate(plan, evidence, workspace="unchecked"):
             # A reviewer the plan reuses passes only through its verified reused result.
             (name not in reusable or "reused" in row)
         )
-    security = None
-    covered = False
+    security = advisories = None
+    covered = set()
     if plan["profile"] == "auto":
         security = security_outcome(plan, rows, sources, counts, outputs)
-        covered = security["status"] in ("refused", "known-unavailable")
-        mine = ("security unavailable — ", "security — ")
-        if covered:
-            # The fallback covers a denial it credits, so none of its messages is a reason.
-            unavailable = [m for m in unavailable if not m.startswith(mine)]
-            reasons = reasons[:envelope] + [m for m in reasons[envelope:] if not m.startswith(mine)]
-        else:
-            # A security result that earns no credit is never UNAVAILABLE under auto.
-            reasons = [m for m in unavailable if m.startswith(mine)] + reasons
-            unavailable = [m for m in unavailable if not m.startswith(mine)]
+        lanes = [("security", security, ("security unavailable — ", "security — "),
+                  ("security unavailable — ", "security — "))]
+        if advisories_conditional(plan) is not None:
+            advisories = advisories_outcome(plan, rows, sources, counts, outputs)
+            # A denial the reviewer states outside the lane, such as identity, stays its own.
+            outside = any(row["reviewer"] == "supply-chain" and set(row.get("denied", ())) - {ADVISORIES}
+                          for row in rows)
+            lanes.append(("supply-chain", advisories, (ADVISORIES + " unavailable — ", "supply-chain — "),
+                          (ADVISORIES + " unavailable — ",) + (() if outside else ("supply-chain — ",))))
+        head, tail, front = reasons[:envelope], reasons[envelope:], []
+        for name, credit, mine, moved in lanes:
+            if credit["status"] in ("refused", "known-unavailable"):
+                # The fallback covers a denial it credits, so none of its messages is a reason.
+                covered.add(name)
+                unavailable = [m for m in unavailable if not m.startswith(mine)]
+                tail = [m for m in tail if not m.startswith(mine)]
+            else:
+                # A lane result that earns no credit is never UNAVAILABLE under auto.
+                front += [m for m in unavailable if m.startswith(moved)]
+                unavailable = [m for m in unavailable if not m.startswith(moved)]
+        reasons = front + head + tail
     if errors:
         decision = "ERROR"
     elif outcome == "cancelled":
@@ -887,13 +1019,11 @@ def evaluate(plan, evidence, workspace="unchecked"):
         decision = "FAIL"
     elif unavailable:
         decision = "UNAVAILABLE"
-    elif reasons or not all(row["complete_pass"] for row in rows
-                            if not (covered and row["reviewer"] == "security")):
+    elif reasons or not all(row["complete_pass"] for row in rows if row["reviewer"] not in covered):
         decision = "INCOMPLETE"
     elif covered:
         decision = "PASS"
-        reasons.append("All required reviewers except security passed with complete coverage. "
-                       "The vulnerability review could not run here.")
+        reasons.append(FALLBACK_REASONS[tuple(sorted(covered))])
     else:
         decision = "PASS"
         reasons.append("All required reviewers passed with complete coverage")
@@ -904,6 +1034,8 @@ def evaluate(plan, evidence, workspace="unchecked"):
                   reasons=errors + blockers + unavailable + reasons, authorized=False, marker=None)
     if security is not None:
         result["security"] = security
+    if advisories is not None:
+        result["advisories"] = advisories
     if plan.get("reuse") is not None:
         # The only reuse source. Kept even when one malformed reply nulls the evidence,
         # and holds only retained complete passes, so rejected text never reaches it.

@@ -62,6 +62,8 @@ def attestation(approval, path, signature, local, gate):
     independent = gate.recompute(signed["bundle"], approval["plan_id"], bundle=True)
     require(independent["decision"] == "PASS",
             "independent evidence decision " + independent["decision"])
+    require(all(row["complete_pass"] for row in independent["reviewers"]),
+            "independent evidence lacks a complete pass of every required reviewer")
     previous = {row["agent_id"] for row in local["reviewers"]}
     require(all(row["agent_id"] not in previous for row in independent["reviewers"]),
             "independent evidence reused local receipt")
@@ -78,6 +80,10 @@ def assess(args, raw, gate):
     local = gate.recompute(saved, approval.get("plan_id"))
     require(saved["authorized"] and local["decision"] == "PASS",
             "local gate did not authorize this run")
+    # The approval names every required coverage ID, and an auto fallback's PASS leaves a
+    # vulnerability-review check that nobody completed.
+    require(all(row["complete_pass"] for row in local["reviewers"]),
+            "local evidence lacks a complete pass of every required reviewer")
     plan = local["plan"]
     needs_signature = check_approval(approval, plan)
     require(bool(args.attestation) == bool(args.signature) == needs_signature,
@@ -86,7 +92,7 @@ def assess(args, raw, gate):
     signed_digest = None
     if needs_signature:
         expires, signed_digest = attestation(approval, args.attestation, args.signature, local, gate)
-    marker = gate.observe(plan, local.get("security"))
+    marker = gate.observe(plan, local.get("security"), local.get("advisories"))
     require(time.time() < expires, "evidence expired during verification")
     return dict(schema=1, satisfied=True, marker_issued=False, plan_id=approval["plan_id"],
                 approval_sha256=args.approval_sha256, report_sha256=approval["report_sha256"],

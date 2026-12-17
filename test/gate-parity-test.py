@@ -370,7 +370,12 @@ class GateParityTest(unittest.TestCase):
                 "code": "unknown", "tests": "no", "targeted": [],
             })
             self.assertEqual(len(plan["required"]["targeted"]), 4)
-            self.assertEqual(len(plan["required"]["supply-chain"]), 5)
+            # Standard defers the advisory lookup with the vulnerability review; the rest stay mandatory.
+            self.assertEqual(plan["required"]["supply-chain"], ["supply-chain." + c for c in
+                                                                 ("identity", "licensing", "install", "lockfile")])
+            for profile in ("full", "auto"):
+                self.assertEqual(make_plan(runtime, model, scope_updates={"profile": profile})[
+                    "required"]["supply-chain"], ["supply-chain." + c for c in policy.SUPPLY])
             self.assertIn("testing", plan["required"])
             self.assertIn("maintainability", plan["required"])
             self.assertEqual(plan["achievable"], "unknown")

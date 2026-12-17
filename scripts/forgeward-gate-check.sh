@@ -259,7 +259,7 @@ allow_fresh() {
     case "$fresh_security" in
       refused) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review could not run here (refused on this run). Run /forgeward:gate --full where it can."}' ;;
       known-unavailable) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can."}' ;;
-      *) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review is missing. Run /forgeward:gate --full ASAP."}' ;;
+      *) echo '{"systemMessage":"forgeward: STANDARD_PASS only. The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP."}' ;;
     esac
   fi
   exit 0

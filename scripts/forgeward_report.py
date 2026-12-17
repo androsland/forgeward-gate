@@ -3,9 +3,11 @@
 from datetime import datetime, timezone
 
 
-STANDARD_WARNING = "The vulnerability review is missing. Run /forgeward:gate --full ASAP."
-STANDARD_SCOPE = "The standard profile leaves vulnerability review pending."
+STANDARD_WARNING = ("The vulnerability review, dependency advisories included, is missing. "
+                    "Run /forgeward:gate --full ASAP.")
+STANDARD_SCOPE = "The standard profile leaves vulnerability review pending, dependency advisories included."
 SECURITY_CASES = {"refused": "refused on this run", "known-unavailable": "known unavailable"}
+ADVISORIES = "supply-chain.advisories"
 WAIT_FOR_CAPABILITY = "Save reviewer calls by waiting for the known gap to change before rerunning."
 
 
@@ -16,17 +18,26 @@ def _security_warning(status):
     return f"The vulnerability review could not run here ({case}). Run /forgeward:gate --full where it can."
 
 
+def _lane_status(report):
+    """The fallback case a STANDARD_PASS marker names: refused when either lane check was, else known."""
+    statuses = [(report.get(key) or {}).get("status") for key in ("security", "advisories")]
+    return next((case for case in SECURITY_CASES if case in statuses), None)
+
+
+def _outcome_line(label, outcome):
+    if not isinstance(outcome, dict):
+        return None
+    status = outcome["status"]
+    if status == "passed":
+        return f"{label} — passed"
+    if status in SECURITY_CASES:
+        return f"{label} — could not run here ({SECURITY_CASES[status]}): {_display(outcome['reason'])}"
+    return f"{label} — not credited ({_display(outcome['reason'])})"
+
+
 def _security_line(report):
     """The auto report's own line on the vulnerability review: the case and the reason."""
-    security = report.get("security")
-    if not isinstance(security, dict):
-        return None
-    status = security["status"]
-    if status == "passed":
-        return "Vulnerability review — passed"
-    if status in SECURITY_CASES:
-        return f"Vulnerability review — could not run here ({SECURITY_CASES[status]}): {_display(security['reason'])}"
-    return f"Vulnerability review — not credited ({_display(security['reason'])})"
+    return _outcome_line("Vulnerability review", report.get("security"))
 
 
 def _display(value):
@@ -162,6 +173,13 @@ def preflight(plan, plan_id):
         lines.extend(["", "Vulnerability review — " + (
             f"not launched, known unavailable ({_display(known['reason'])})" if known["preflight"] == "skip"
             else "reused" if reused else "launch")])
+        lookup = conditional.get("advisories")
+        if lookup is not None:
+            reused = (plan.get("reuse") or {}).get("decisions", {}).get("supply-chain", {}).get("action") == "reuse"
+            lines.append("Dependency advisories — " + (
+                f"not attempted, known unavailable ({_display(lookup['reason'])}); "
+                "supply-chain covers its other checks" if lookup["preflight"] == "skip"
+                else "reused" if reused else "launch"))
     if plan.get("reuse"):
         lines.extend([""] + _reuse(plan))
     if plan["profile"] == "standard":
@@ -255,11 +273,11 @@ def render(report):
             bound = "" if kept else "at least "
             lines.append(f"Launched {bound}{len(launched - reused)} of {len(required)} required"
                          f" reviewers; reused {len(reused)}.")
-    security_line = _security_line(report)
-    if security_line:
-        lines.append(security_line)
+    for line in (_security_line(report), _outcome_line("Dependency advisories", report.get("advisories"))):
+        if line:
+            lines.append(line)
     if marker == "STANDARD_PASS":
-        lines.extend(["", _security_warning((report.get("security") or {}).get("status"))])
+        lines.extend(["", _security_warning(_lane_status(report))])
     elif plan is not None and plan["profile"] == "standard":
         lines.extend(["", STANDARD_SCOPE])
     if plan is not None:
@@ -277,10 +295,13 @@ def render(report):
     lines.extend(coverage or ["No reviewer results recorded."])
     if other:
         lines.extend(["", "Other findings"] + other)
-    # Under auto a security denial is the fallback's to cover, so it never asks to wait.
-    ignored = {"security"} if plan is not None and plan["profile"] == "auto" else set()
-    unavailable_reviewer = any(result["state"] == "unavailable" and result["reviewer"] not in ignored
-                               for result in reviewers)
+    # Under auto a lane denial is the fallback's to cover, so it never asks to wait.
+    auto = plan is not None and plan["profile"] == "auto"
+    ignored = {"security", ADVISORIES} if auto else set()
+    unavailable_reviewer = any(
+        result["state"] == "unavailable" and result["reviewer"] not in ignored and
+        not (auto and result["reviewer"] == "supply-chain" and result.get("denied") == [ADVISORIES])
+        for result in reviewers)
     unavailable_capability = plan is not None and any(
         observation["state"] == "unavailable" for key, observation in plan["capabilities"].items()
         if key not in ignored

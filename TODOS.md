@@ -2202,6 +2202,22 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
     "historical report")`, appears at two call sites in `scripts/forgeward-gate.py`, one
     building its field list conditionally, so a schema change must touch both. Extract a
     helper.
+- **Low findings from the two full gates on `feat/auto-security-profile` (0.44.0), not
+  fixed there.** Both passed 9 of 9, at `c4b5fcc` and `84d9a4e`. `84d9a4e` answered the
+  first run's findings, and these came from the second run. Filing them on that branch
+  would have started a third run. (maintainability reviewer, 2026-12-16)
+  **Priority:** P3
+  - The reused, skipped and launched counts are derived in three places with slightly
+    different rules:
+    - `_launch_count` in `scripts/forgeward_report.py`, from plan decisions;
+    - the report summary, from reviewer rows and receipts;
+    - `launched()` and `skipped_reviews()` in `scripts/forgeward-host.py`, through
+      `policy.reused_names` and `policy.skipped_names`.
+    No defect is shown, but a change to reuse semantics must touch all three. Have the
+    report count through the two `policy` helpers.
+  - `scripts/forgeward-host.py` hangs `_skipped_reviews` on the argparse namespace and
+    sets it in two branches, which hides a coupling between launch and report. Return
+    it explicitly, or set it once before the `if not launch` branch.
 - **Low findings from the two full gates on `fix/reviewer-output-screen` (0.42.1), not
   fixed there.** The second run passed 8 of 8 at `3caf6b1`. The first run, on
   `00298c1`, was INCOMPLETE on reply format, but its findings are still findings. Filed
@@ -2326,6 +2342,42 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   cannot run unattended. Run it once the installed plugin is 0.44.0, because a session
   on an older install reviews with older agent files than the staged rubrics the plan
   pins. (auto profile build, 2026-12-16) **Priority:** P2
+- **The 0.45.0 dependency-advisory lane has no live run, and the live fixture cannot
+  give it one.** `live-test/fixture.py` builds a documentation-only diff (`README.md`),
+  so `conformance.py run claude --live --profile standard` on it never fires
+  supply-chain and says nothing about the lane; it also needs an operator session, as
+  the entry above says. Add a fixture variant whose diff adds an npm and a Composer
+  dependency, then run it twice on a 0.45.0 install: `--profile standard` in a session
+  that forbids advisory queries (expect PASS, supply-chain's four IDs, scope line
+  `deferred with the vulnerability review`), and `--profile auto` in a runtime that
+  refuses vulnerability discovery (expect STANDARD_PASS with `security: refused`). The
+  real case that motivated the lane, WebbingCy/webbing-api PR #14, needs its own re-gate
+  under 0.45.0 `--standard` in that repository. (0.45.0 advisory lane, 2026-12-17)
+  **Priority:** P2
+- **The carry to a later run trusts a row that its own run did not credit, in one
+  case.** `creditable_refusal` (security) and `advisories_refusal` (the lookup) judge a
+  row alone, and `account()` accepts an empty client reason, so a row whose only stated
+  reason is an engine diagnostic (a failed screen, invalid result fields) passes them.
+  The run's own credit also checks the client's reason and the retained output, so it
+  refuses that row, but `carry_limits` carries its denial to the next same-model auto
+  run, which defers the check and can end STANDARD_PASS. Never a PASS. A fix records the
+  client's reason on the row, which changes every report's bytes, so it is its own
+  change. Related, same cause: a client reason that is literally
+  `mandatory capability unavailable` or `missing coverage <id>` is filtered out as an
+  engine note, and an otherwise valid refusal reads INCOMPLETE. (Codex edge-case and
+  structured passes in gstack `/review` of the advisory lane, 2026-12-17) **Priority:** P3
+- **An unavailable row carries every coverage ID it left out, denied or not.**
+  `carry_limits` turns each missing ID of an `unavailable` row into an unavailable
+  observation for the next run, so a reviewer that denied one check and merely skipped
+  another makes the skipped one unachievable next time, under every profile, until an
+  explicit observation overrides it. Predates 0.45.0, which narrowed it for the lookup
+  only. Carry the row's `denied` IDs instead. (same review) **Priority:** P3
+- **No test compares a report with supply-chain required against an older engine.**
+  The byte-identity tests compare plans and reports only where supply-chain is not
+  required; with it, `test_with_supply_chain_only_the_lane_changes` compares plans alone.
+  A full-profile report differs from 0.43.0's only by the supply-chain rubric digest and
+  the plan id, so a comparison normalizing those two would pin that full is otherwise
+  unchanged. (gstack `/review` of the advisory lane, 2026-12-17) **Priority:** P4
 - **A `security` marker field that is empty or not a string reads as absent.** The
   hooks' `marker_get` returns empty for an empty string, and for a number, array,
   object or null too (jq's `strings`, Python's `isinstance` check), so a hand-edited
@@ -2338,9 +2390,10 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   standard and an auto sample with the same settings share one history, stops and gaps
   included. Add the key, default an absent one to `standard`, and match on it. (Codex
   edge-case review of the auto profile, 2026-12-16) **Priority:** P3
-- **Two suites need historical commits.** `gate-incremental-test.py` (H1, `3caf6b1`) and
-  `gate-auto-test.py` (`AutoByteIdentity`, `11209ed`) fail on a shallow clone, saying
-  the commit is absent. CI checks out with `fetch-depth: 0`, so it is unaffected; a
+- **Three suites need historical commits.** `gate-incremental-test.py` (H1, `3caf6b1`),
+  `gate-auto-test.py` (`AutoByteIdentity`, `11209ed`) and, since 0.45.0,
+  `gate-profiles-test.sh` (the cross-version marker check, 0.44.0 at `e2da78f`) fail on
+  a shallow clone, saying the commit is absent. CI checks out with `fetch-depth: 0`, so it is unaffected; a
   contributor's shallow clone is not. Revisit if a shallow checkout ever runs
   `npm test`. (Codex edge-case review of the auto profile, 2026-12-16) **Priority:** P4
 

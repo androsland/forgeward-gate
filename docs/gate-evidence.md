@@ -69,7 +69,7 @@ PLAN
   isolation and requested settings separately from runtime observations.
 * `code` and `tests` take `yes`, `no` or `unknown`. Code or uncertainty about
   it requires maintainability and testing. Tests or uncertainty about them
-  require testing. Compliance always fires and security fires only on full.
+  require testing. Compliance always fires and security fires only on full and auto.
   For each **other** row in the skill's Step 1 table, supply a bare name
   and nonempty reason in `skip` only if certainly absent. Omission fires
   that reviewer. Site posture, external scope limitations and other context
@@ -82,7 +82,11 @@ PLAN
   Discovered additional duties still bind the reviewer. Report them in
   the scope account and withhold the axis if any mandatory work is missing.
   Supply chain has five IDs with prefix `supply-chain.` and suffixes
-  `identity`, `licensing`, `advisories`, `install`, `lockfile`.
+  `identity`, `licensing`, `advisories`, `install`, `lockfile` under full and
+  auto. Standard requires the other four: the advisory lookup is part of the
+  vulnerability review, which standard leaves pending. A standard request may
+  still carry a `supply-chain.advisories` observation where supply-chain fires.
+  The plan keeps it in `request` and it binds nothing.
 * Capabilities are `launch` (independent dispatch under the frozen
   settings), `read` (reviewer access to the frozen inputs) and each
   required coverage ID (permission and resources for that responsibility).
@@ -211,6 +215,12 @@ design and its reasons are in `docs/incremental-reruns-design.md`.
   * Cannot see: changes outside the repository, such as a new advisory or a
     dependency resolved without a lockfile change. The 24-hour limit bounds
     them.
+  * Across releases: a report from an older engine is never reused, because the
+    engine digest covers the bundled scripts. A 0.44 standard report that required
+    supply-chain fails recomputation outright: its five-ID row is a superset of
+    today's four and still vouches for nothing, because reuse matches coverage
+    exactly. A 0.44 run that ended UNAVAILABLE with no reviewer launched has
+    nothing to reuse. Either costs one full run.
   * Cannot see: a custom static root that serves a test directory.
 
 ## Results and accountability
@@ -226,8 +236,11 @@ TESTING VERDICT: PASS
 
 The statement may carry one more key, `denied`: an array of coverage IDs from the
 reviewer's own required set, or `launch` or `read`, naming the mandatory capability the
-runtime denied it. It is optional for every reviewer and changes nothing for any
-reviewer except an auto plan's `security` (see Auto profile). Omit it otherwise.
+runtime denied it. A denied ID never also appears in `completed`: the engine refuses a
+statement that lists one in both, because the pass is computed from `completed`. The key
+is optional for every reviewer and changes nothing for any reviewer except an auto
+plan's `security` and supply-chain's denial of `supply-chain.advisories` (see Auto
+profile). Omit it otherwise.
 
 Reserve the uppercase FORGEWARD prefix and verdict lines for these records.
 Only include coverage actually examined, including a reasoned inapplicability
@@ -235,7 +248,9 @@ when the rubric explicitly allows that result. A limitation is a nonempty
 description of a gap. Optional limitations can coexist with complete coverage.
 For mandatory gaps omit the unmeasured IDs. Explicitly state why work stopped.
 Use the rubric’s actual verdict or its required absence. Never append a
-verdict to a refusal. Findings have the four nonempty fields shown and use
+verdict to a refusal, with one exception: a supply-chain reply that denies only
+`supply-chain.advisories` still ends with its verdict on the other four checks
+(see Auto profile). Findings have the four nonempty fields shown and use
 Critical, High, Medium, Low or Informational. Include all findings. Never store
 credentials, raw tool logs or private data. If a reply cannot be transferred
 safely, withhold it and record a reason.
@@ -383,6 +398,69 @@ finish earns `STANDARD_PASS`, never more than the standard profile. An unstructu
 refusal is malformed and ends INCOMPLETE; `--standard` or a recorded restriction keeps
 such an environment moving.
 
+### The dependency advisory lookup
+
+`supply-chain.advisories` (the CVE lookup through trivy, osv-scanner, `npm audit` or an
+advisory database) is part of the vulnerability review. Each profile treats it as it
+treats security:
+
+* **standard** does not require it. Supply-chain still fires on a manifest change and
+  covers identity, licensing, install and lockfile. Its rubric runs no advisory query
+  when the ID is not among its coverage IDs, and its scope line names the scanner as
+  `deferred with the vulnerability review`.
+* **full** requires all five IDs and never honours a known or carried denial of the
+  lookup. A denial ends UNAVAILABLE, as before.
+* **auto** requires all five. Where supply-chain is required, the plan's `conditional`
+  key gains `advisories` with the same `preflight` and `reason` shape as `security`, and
+  `ACHIEVABLE` ignores a covered denial of the lookup. With `skip`, supply-chain still
+  launches, given its IDs less `supply-chain.advisories`. An auto plan without
+  supply-chain carries no `advisories` entry, so it is unchanged from 0.44.
+
+The fallback credits the lookup in two cases only:
+
+* **refused.** The client recorded the supply-chain row `unavailable` with a nonempty
+  reason; its statement's `denied` is exactly `["supply-chain.advisories"]`; its
+  `completed` holds the other four IDs; it states at least one limitation; it ends with
+  a PASS verdict; and no finding is Critical or High.
+* **known unavailable.** The plan says `skip` and the row returned a PASS covering
+  exactly the other four, with no `denied` and no other diagnostic.
+
+A carried denial of the lookup follows the security rules: only to auto, only from the
+same runtime and model, and only from a row with the creditable shape. That shape is
+judged from the row alone, which cannot tell the client's reason from an engine
+diagnostic, so a row whose client reason was empty and whose only other note is a
+diagnostic is carried although its run did not credit it. The security carry has the
+same gap. The result is at most a deferred lookup and a `STANDARD_PASS` on the next auto
+run, never a `PASS`.
+
+The report gains `advisories` beside `security`, for auto plans that carry the entry,
+with `status` `passed`, `refused`, `known-unavailable` or null. The run earns `PASS`
+only when both parts passed. A credited denial of either, with every other required
+check a complete pass, earns `STANDARD_PASS`. The marker keeps its single `security`
+field for the whole vulnerability review: `refused` when either part was refused on
+this run, otherwise `known-unavailable`. Its `fired` leaves out `security` whenever the
+result is `STANDARD_PASS`, even beside a security review that passed. The hooks and the
+marker schema are unchanged, so both hooks still read a 0.44 marker and a 0.44 hook
+reads this one.
+
+An advisories result that earns no credit is never UNAVAILABLE under auto: a plain-text
+refusal, `unavailable` without a `denied`, a missing verdict or limitation, or a missing
+reply ends INCOMPLETE. A supply-chain reviewer whose own `denied` names anything else
+keeps its UNAVAILABLE.
+
+Non-goals, so these are not read as coverage:
+
+* `--full` keeps all five IDs and never honours a denial of the lookup.
+* An auto run where the lookup was available and the reviewer simply did not do it is
+  INCOMPLETE, not a fallback.
+* identity, licensing, install and lockfile stay mandatory under every profile. A
+  session known to lack registry access is UNAVAILABLE for identity at preflight, and
+  so is a supply-chain reply whose `denied` names identity.
+
+Cannot see, and the cost of `--standard`: a known-vulnerable dependency added under a
+standard gate goes unflagged until a later full or auto run, or a separate scanner such
+as Dependabot, looks at it.
+
 ## Decision and authorization
 
 The first applicable row determines the evidence decision. All valid
@@ -406,7 +484,7 @@ plans or local I/O errors can preclude evaluation and leave only a
 diagnostic. The adapter checks the workspace once even on
 cancellation. Only a local PASS invokes the writer. Success
 yields STANDARD_PASS for standard or PASS for full, and for auto whichever
-tier its `security` status earned. A writer or revocation
+tier its `security` and `advisories` statuses earned. A writer or revocation
 failure is ERROR. After the snapshot every non-success attempts another frozen-head revoke,
 which can also supersede a concurrent run. Inability to revoke means
 an older marker may still stand. A setup failure after initial revocation

@@ -1,6 +1,6 @@
 ---
 name: supply-chain-reviewer
-description: Read-only dependency supply-chain reviewer for the forgeward gate. Fires ONLY when the diff adds or changes a dependency manifest (package.json, *.csproj/packages.lock.json, composer.json, requirements.txt, go.mod, Cargo.toml, etc.). Covers typosquatted/hallucinated packages, copyleft-license incompatibility, dependency CVEs, install-time scripts and lockfile integrity — all five on every machine, none of them conditional on another tool being installed. Never modifies code.
+description: Read-only dependency supply-chain reviewer for the forgeward gate. Fires ONLY when the diff adds or changes a dependency manifest (package.json, *.csproj/packages.lock.json, composer.json, requirements.txt, go.mod, Cargo.toml, etc.). Covers typosquatted/hallucinated packages, copyleft-license incompatibility, dependency CVEs, install-time scripts and lockfile integrity — all five on every machine, none of them conditional on another tool being installed. The CVE lookup belongs to the vulnerability review, so a plan that defers it (the standard profile) leaves it out of this reviewer's coverage IDs. Never modifies code.
 tools: Read, Grep, Glob, Bash
 model: sonnet
 effort: medium
@@ -14,6 +14,29 @@ yours, on every machine, with nothing conditional about them:
 - **license incompatibility** — a dependency whose license conflicts with the project's
   distribution intent;
 - **dependency CVEs**, **install-time scripts**, and **lockfile integrity**.
+
+**The CVE class follows your coverage IDs, and nothing else.** The gate gives you your
+required coverage IDs. `supply-chain.advisories` is the CVE lookup in step 3, and it belongs
+to the vulnerability review, so the gate's plan can defer it:
+
+- **It is among your IDs:** step 3's CVE class is yours, exactly as written below.
+- **It is not** (the standard profile defers it with the vulnerability review, or an auto
+  run already knows the lookup cannot run here): **do not run the CVE class at all.** No
+  trivy, no osv-scanner, no `npm audit`, and no advisory-database query of any kind, by
+  hand or by API. Do not report the missing lookup as a limitation or a finding: the plan
+  decided it, you did not find it. Your scope line names the scanner as
+  `deferred with the vulnerability review`. The other four classes are unchanged, and your
+  verdict covers them.
+- **It is among your IDs and the runtime or session refuses advisory queries:** finish the
+  other four classes. Leave `supply-chain.advisories` out of `completed`, add a `denied`
+  array naming `supply-chain.advisories` and nothing else, state the refusal as a
+  limitation, and end with your verdict on the other four. A scanner that is merely not
+  installed is not a refusal (check by hand, as step 3 says), and neither is a lookup you
+  did not finish. A refusal you describe only in prose earns nothing.
+
+This is not the conditionality removed below. That keyed coverage on whether another tool
+was installed, which nobody can see from the outside. This keys it on the plan, which the
+gate records and binds.
 
 The last three used to be conditional. This reviewer probed for gstack's `/cso` and, when
 it found it, deferred them to its Phase 3 — announcing a `DEFERRED` or a `FULL` mode on
@@ -156,7 +179,8 @@ When invoked:
 
 3. Then the three classes that turn on what the dependency CONTAINS and how it is
    pinned. These are yours on every machine — there is no mode in which you skip this
-   step, and nothing you can detect makes it someone else's.
+   step, and nothing you can detect makes it someone else's. Only the plan can defer the
+   CVE class, by leaving `supply-chain.advisories` out of your coverage IDs (see the top).
 
    **Known vulnerabilities (CVEs) in added or version-changed dependencies:**
    - Prefer a scanner that reads the lockfile without touching it, run through the
@@ -781,7 +805,9 @@ Open with exactly one line naming the scope and the CVE tooling you actually had
 
 substituting `osv-scanner`, `npm audit`, or `none (checked by hand)` for the scanner as
 the case may be — or, on a diff that changes no manifest at all and so passes at step 1
-before any scanner is looked for, `not probed (no manifest in this diff)`. The five
+before any scanner is looked for, `not probed (no manifest in this diff)` — or, when
+`supply-chain.advisories` is not among your coverage IDs,
+`deferred with the vulnerability review`. The five
 classes are fixed and identical everywhere; the scanner is not, and it is now the only
 thing that makes the same diff reviewable at different depth on two machines. That is
 what the line exists to record, which is why it was re-keyed rather than deleted — it

@@ -807,12 +807,12 @@ pp "$R" "$P44IN"
   || nok "P44: known-unavailable reminder" "rc=$RC out=$OUT"
 set_security p44 not-requested
 pp "$R" "$P44IN"
-{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review is missing. Run /forgeward:gate --full ASAP."*) true ;; *) false ;; esac; } \
+{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP."*) true ;; *) false ;; esac; } \
   && ok "P44: security=not-requested -> today's reminder" \
   || nok "P44: not-requested reminder" "rc=$RC out=$OUT"
 set_security p44 --delete
 pp "$R" "$P44IN"
-{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review is missing. Run /forgeward:gate --full ASAP."*) true ;; *) false ;; esac; } \
+{ [ "$RC" = 0 ] && case "$OUT" in *"The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP."*) true ;; *) false ;; esac; } \
   && ok "P44: a schema-6 marker without the field (pre-0.44) -> allowed with today's reminder" \
   || nok "P44: absent field" "rc=$RC out=$OUT"
 set_security p44 passed

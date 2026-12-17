@@ -372,8 +372,7 @@ def live_checks(mode, scope, runtime, entry, data, now):
         own = policy.validate_plan(old, versions)
         plan_id = policy.digest(own)
         require(plan_id == saved.get("plan_id"), "plan digest mismatch")
-        policy.fields(saved, HISTORICAL + " reusable" + (" security" if own["profile"] == "auto" else ""),
-                      "historical report")
+        policy.fields(saved, policy.report_fields(own), "historical report")
         policy.check_reusable(own, plan_id, saved["reusable"], saved["reviewers"])
         if saved["evidence"] is not None:
             recompute(saved, plan_id, versions=versions)
@@ -465,12 +464,13 @@ def carry_limits(request, scope, previous, report=None):
     ids = {"launch", "read"}
     for checks in required.values():
         ids.update(checks)
-    # A security denial is carried only to an auto run, only from the same model, and only
-    # when the earlier reviewer named it itself. --full never honours one: it is the retry.
+    # A lane denial (security or the advisory lookup) is carried only to an auto run, only from
+    # the same model, and only when the earlier reviewer named it itself. --full never honours
+    # one: it is the retry.
     honoured = scope["profile"] == "auto" and old["request"].get("model") == request["model"]
 
     def remember(key, observation):
-        if key == "security" and not honoured:
+        if key in policy.LANE and not honoured:
             return
         if request["capabilities"].get(key, {}).get("state", "unknown") == "unknown":
             request["capabilities"][key] = observation
@@ -484,6 +484,8 @@ def carry_limits(request, scope, previous, report=None):
                 continue
             missing = set(old["required"][row["reviewer"]]) - set(row["completed"])
             for key in missing.intersection(required.get(row["reviewer"], [])):
+                if key == policy.ADVISORIES and not policy.advisories_refusal(row):
+                    continue
                 remember(
                     key, dict(state="unavailable", reason="Previous run — " + " ".join(row["reasons"])))
 
@@ -782,7 +784,7 @@ def finish(args, raw=None, transport_error=None):
         if report["decision"] == "PASS":
             # Atomically replace each report file before invoking the existing writer.
             persist(directory, report)
-            tier, credited = policy.marker_tier(plan, report.get("security"))
+            tier, credited = policy.marker_tier(plan, report.get("security"), report.get("advisories"))
             fired = sorted(plan["required"])
             if credited in ("refused", "known-unavailable"):
                 # The fallback marker is a standard one: it never claims the review it lacks.
@@ -867,13 +869,15 @@ def recompute(saved, plan_id, bundle=False, versions=None):
         policy.check_reusable(plan, plan_id, saved["reusable"], saved["reviewers"])
         require(result["reusable"] == saved["reusable"], "report disagrees with recomputed evidence")
     if plan["profile"] == "auto":
-        require(result["security"] == saved["security"], "report disagrees with recomputed evidence")
+        require(result["security"] == saved["security"] and
+                result.get("advisories") == saved.get("advisories"),
+                "report disagrees with recomputed evidence")
     granted = saved.get("decision") == "PASS"
     expected_marker = None
     # An auto report has a credited tier only when it was granted.
     if granted or plan["profile"] != "auto":
-        expected_marker = ("PASS" if policy.marker_tier(plan, result.get("security"))[0] == "full"
-                           else "STANDARD_PASS")
+        expected_marker = ("PASS" if policy.marker_tier(
+            plan, result.get("security"), result.get("advisories"))[0] == "full" else "STANDARD_PASS")
     # Local failures may add guard, parse or writer diagnostics.
     consistent = (saved["reasons"] == result["reasons"] if granted else
                   set(result["reasons"]) <= set(saved["reasons"]))
@@ -885,10 +889,10 @@ def recompute(saved, plan_id, bundle=False, versions=None):
     return result
 
 
-def observe(plan, security=None):
+def observe(plan, security=None, advisories=None):
     """Observe this exact checkout and run. No equivalent-tip reuse or writes.
 
-    An auto plan needs the recomputed report's security outcome: it alone decides the
+    An auto plan needs the recomputed report's lane outcomes: they alone decide the
     tier, and the marker's advisory field must name the same status.
     """
     require(Path(git("rev-parse", "--show-toplevel")).resolve().as_posix() ==
@@ -909,7 +913,7 @@ def observe(plan, security=None):
     tier = plan["profile"]
     extra = {}
     if tier == "auto":
-        tier, status = policy.marker_tier(plan, security)
+        tier, status = policy.marker_tier(plan, security, advisories)
         extra["security"] = status
         if status != "passed":
             fired = [name for name in fired if name != "security"]

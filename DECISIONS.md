@@ -5,6 +5,60 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — the dependency advisory lookup is part of the vulnerability review
+
+**Date:** 2026-12-17 · **Version:** 0.45.0 (unreleased)
+
+Settled design; the plan, the reproduction and the test map are in
+`docs/auto-profile-design.md` ("0.45.0 — the advisory lookup"). A standard run in a
+session that forbids advisory queries ended UNAVAILABLE on every dependency-changing PR
+(WebbingCy/webbing-api PR #14, run `6c63865b`: 11 required, 0 launched, sole gap
+`supply-chain.advisories`). An auto run whose runtime refuses vulnerability discovery hit
+the same wall the moment a manifest changed, and that reproduced against 0.44.0 before
+anything changed.
+
+- **The lookup rides with security in every profile.** `--standard` requires four
+  supply-chain IDs and the rubric runs no CVE class without the fifth. `--full` requires
+  five and never honours a denial. Auto requires five, and its fallback credits a
+  structured or known-unavailable denial of the lookup as it credits one of security:
+  `STANDARD_PASS`, never `PASS`, and only when everything else passes.
+- **The marker's `security` field covers the whole vulnerability review; no sibling
+  field.** A 0.44 hook refuses `STANDARD_PASS` with `security=passed`, so a sibling field
+  naming "security passed, advisories refused" would have blocked every 0.44
+  installation and needed new hook logic. With one field the hooks are untouched, and
+  markers read across 0.44 and 0.45 in both directions (`test/gate-profiles-test.sh`
+  checks it against the 0.44.0 scripts). The price is detail: a fallback marker's
+  `fired` omits `security` even when that reviewer passed. `report.json` keeps both
+  outcomes.
+- **`--full` no longer honours a carried denial of the lookup.** It used to: a refusal
+  recorded by any earlier run made the next full plan UNAVAILABLE without a launch, which
+  contradicted the reminder to "Run /forgeward:gate --full where it can". An explicit
+  operator restriction still makes full UNAVAILABLE at preflight.
+- **Accepted residue: an uncredited lookup result is INCOMPLETE under auto, not
+  UNAVAILABLE.** That matches security's rule. A supply-chain reply whose own `denied`
+  names something besides the lookup keeps UNAVAILABLE. A reply that reports lost
+  registry access only in prose, with no `denied`, reads INCOMPLETE under auto: the
+  engine cannot tell which capability it lost, and both decisions withhold the marker.
+- **Standard plans changed where supply-chain is required.** That is a policy change.
+  A standard report from an older engine that required supply-chain no longer passes
+  `verify` and is never reused: it fails recomputation (checked against the 0.43.0
+  engine, whose standard plans match 0.44.0's). The 0.43.0 byte-identity pin
+  now covers plans without supply-chain, and a second test pins that the supply-chain
+  IDs, capabilities and rubric digest are the only difference.
+- **Cannot see, the cost of `--standard`:** a known-vulnerable dependency added under a
+  standard gate goes unflagged until a later full or auto run, or a separate scanner such
+  as Dependabot.
+- **Supplemental assurance never certifies a fallback run.** `forgeward_assurance.py`
+  requires every local and independent reviewer row to be a complete pass, because an
+  approval names every required coverage ID and an auto fallback's PASS leaves one
+  unreviewed. This also closes the security twin that 0.44.0 shipped. Under standard and
+  full a PASS already implies every row is a complete pass, so only auto fallback runs
+  are newly refused. (gstack `/review` with the Codex structured pass, 2026-12-17)
+- **A statement may not list one ID as both completed and denied.** The parser refuses
+  it for every reviewer, because `complete_pass` reads `completed` alone and a
+  contradictory PASS reply earned the full tier, the lookup's included. An older report
+  holding such a reply no longer verifies. (same review)
+
 ## DECISION — `auto` is the default gate profile: security runs unless it is known unavailable or refuses in a structured form
 
 **Date:** 2026-12-16 · **Version:** 0.44.0 (unreleased)
@@ -17,6 +71,7 @@ would not block work. Auto keeps that and runs the review everywhere else.
   `--full` keep their 0.43.0 plans and reports byte for byte
   (`test/gate-auto-test.py` compares them with the engine at `11209ed`), except a
   `--full` plan after a carried security denial, which no longer honours it.
+  0.45.0 narrows this to plans without supply-chain (the entry above).
 - **The fallback needs the reviewer's own statement.** Only an auto plan carries
   `conditional.security`, part of `PLAN_ID`. A `STANDARD_PASS` fallback is credited
   only for a reply in the existing no-verdict shape whose optional `denied` array
@@ -53,6 +108,31 @@ would not block work. Auto keeps that and runs the review everywhere else.
 - **Cannot see.** A security reviewer that does a shallow review instead of refusing
   earns PASS; one that states `denied` for a review it did not finish earns
   `STANDARD_PASS`, never more than the standard default.
+- **Accepted residue: a reviewed diff can talk the reviewer into refusing.** The refusal
+  is credited on the reviewer's own statement. No runtime signal corroborates it,
+  because the runtime offers none beyond the launch receipt, which is already
+  required. So text in the diff that persuades the security reviewer to name
+  `security` in `denied` turns a would-be `PASS` into `STANDARD_PASS`. That is the
+  same tier `--standard` gives with no security review at all. The marker records
+  `refused`, and both hooks print the reminder to run `--full`. `--full` never credits a
+  refusal, so it is the profile for a change whose security review is mandatory.
+  Raised by the targeted reviewer (Medium) and the security reviewer (Low) on the
+  0.44.0 gate at `84d9a4e` (2026-12-16). Reopening it is the maintainer's call.
+- **Nine guards from the review fixes are mutation-checked, at `c4b5fcc`.** Each
+  mutation was applied to a scratch copy, asserted to apply exactly once, and run
+  against the `test/gate-auto-test.py` case named here. All nine reddened:
+  - carry on the refusal shape alone, instead of `creditable_refusal`: test_06d;
+  - the fallback filtering the envelope's own reason: test_10b;
+  - observation taking the tier from the marker: test_12c;
+  - the conformance matrix dropping its row-shape check:
+    `test_the_exemptions_stay_with_their_own_case`;
+  - a reused security row reported as a launch:
+    `test_reuse_treats_the_three_profiles_as_distinct`;
+  - `creditable_refusal` without its agent-id, not-reused, exactly-one-reason or
+    nonblank-reason check: test_10c, each separately.
+
+  This is a snapshot. A guard added later carries no such record until someone
+  mutates it.
 
 ## DECISION — reruns reuse earlier passes only through a per-branch ledger, one hop, within 24 hours
 
@@ -870,6 +950,8 @@ parent configuration.
 `forgeward-detect-gstack-skill.sh cso`, and no longer has a `DEFERRED` and a `FULL` mode.
 It audits typosquatting/hallucination, licensing, dependency CVEs, install-time scripts
 and lockfile integrity on every machine, with nothing conditional.
+(0.45.0: the plan, never a tool, may defer the CVE lookup with the vulnerability review
+under `--standard`. See the advisory-lookup entry at the top.)
 
 **It reverses the 2026-08-05 entry below** — `RESOLVED — supply-chain-reviewer deferred
 dependency CVEs to a /cso that need not exist` — which made the deferral conditional. That

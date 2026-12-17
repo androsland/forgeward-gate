@@ -14,7 +14,7 @@ reviewer must pass.
 | Claude Code command (use `$gate` with the same flags in Codex) | Required reviews | Marker result |
 |---|---|---|
 | `/forgeward:gate` or `/forgeward:gate --auto` (the default) | All standard checks plus the vulnerability reviewer, which falls back to standard where the environment refuses it | `PASS`, or `STANDARD_PASS` when it could not run |
-| `/forgeward:gate --standard` | Compliance and every applicable reviewer except vulnerability discovery | `STANDARD_PASS` |
+| `/forgeward:gate --standard` | Compliance and every applicable reviewer except vulnerability discovery, which includes the dependency advisory (CVE) lookup | `STANDARD_PASS` |
 | `/forgeward:gate --full` | All standard checks plus the existing vulnerability reviewer | `PASS` |
 
 **Auto runs the vulnerability review and still lets work move.** Where the security
@@ -24,7 +24,12 @@ and the reminders say it was refused on this run, and the next run on the branch
 not launch it again while the runtime and model match. A refusal that is not in the
 structured form is an incomplete run, never a fallback: use `--standard` there. A
 Critical or High finding fails the run in any case, and `--full` never falls back and
-always retries. An explicit `--standard` is exactly the 0.43.0 behaviour.
+always retries. The dependency advisory lookup is part of the vulnerability review: auto
+credits a structured refusal of it the same way, and `--standard` does not run it, so a
+standard gate on a dependency change no longer needs advisory access. An explicit
+`--standard` is otherwise the 0.43.0 behaviour. Its cost: a known-vulnerable dependency
+added under a standard gate goes unflagged until a later full or auto run, or a separate
+scanner such as Dependabot.
 
 **Standard, and an auto fallback, leave the vulnerability review outstanding.** Forgeward reminds you
 at the gate, on recognized ship, push and PR commands in the editor, and on every
