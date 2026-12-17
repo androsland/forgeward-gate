@@ -469,6 +469,25 @@ preferring to delete a weightless detail rather than correct it.
   **What would settle it:** portable test helpers and one case run with only `shasum` on PATH.
   (source: round-3 review, 2026-12-17) **Priority:** P3
 
+- **Removing `.husky/pre-push` after install silently stops enforcement.** The installer
+  checks that the repo's `.husky/pre-push` exists only at install time. Husky's `h` exits
+  before it sources `init.sh` when the repo script is missing, so a later commit that deletes
+  it turns the forgeward block off with no message. The installer output and README disclose
+  it. **What would settle it:** decide whether the gate or the fast reminder should warn when
+  `core.hooksPath` is a Husky `_` directory and its repo `pre-push` is gone, or accept the
+  residue in DECISIONS.md. (source: forgeward gate on feat/husky-pre-push, targeted,
+  Medium, 2026-12-17) **Priority:** P2
+
+- **The Husky install path has three small maintainability gaps.** The three digests in
+  `husky_h_digests` carry no Husky version labels, so the next release's digest has to be
+  matched to a version by hand. The first group of Husky refusals repeats `refuse_init`'s
+  closing text inline, with slightly different wording, because `refuse_init` is defined
+  after them. And no test exercises the `cp -p` snapshot or `mktemp` failure arms that
+  refuse an unreadable or unwritable `init.sh`. **What would settle it:** a version comment
+  per digest, one refusal helper defined before first use, and a case that makes the
+  snapshot or temp file fail. (source: forgeward gate on feat/husky-pre-push,
+  maintainability and testing, Low, 2026-12-17) **Priority:** P3
+
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
   locality clause and diverges on DOS reserved device names.** git's real predicate is
   `!colon || (slash && slash < colon) || (has_dos_drive_prefix() && is_valid_path())`.
@@ -2176,6 +2195,10 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Gate — evidence engine
 
+- **`scripts/forgeward-gate.py` keeps an unused `HISTORICAL = policy.HISTORICAL` alias.**
+  Nothing in `scripts/` or `test/` reads it; the policy module uses its own `HISTORICAL`.
+  **What would settle it:** delete the alias in the next engine change. (source: 0.45.0
+  advisory-lane review, Low, 2026-12-17) **Priority:** P3
 - **A reviewer that quotes the verdict format in prose loses its verdict, and nothing tells
   it so.** `returned` in `scripts/forgeward_policy.py` counts every line matching
   `\bVERDICT\s*:` (case-insensitive) and requires exactly one, so a review line quoting the
