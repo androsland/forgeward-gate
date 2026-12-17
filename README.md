@@ -437,7 +437,8 @@ messages are metadata rather than file patches and are not inspected.
 `FORGEWARD_SECRET_SCAN=skip` skips only its credential scan and records a value-free event under
 the repository's common git dir; the marker is a local file that can be forged; git hooks are not
 cloned (re-install in a fresh clone, and after a plugin update — the enforcer path is baked into
-the installed hook). The scan cannot inspect a clone where the hook was never installed,
+the installed hook; under Husky v9 it is baked into your per-user `init.sh` block instead, see
+[Turn on enforcement](#turn-on-enforcement-one-command-per-repo)). The scan cannot inspect a clone where the hook was never installed,
 binary/LFS content, submodule contents, commit/tag messages, encoded or split secrets reliably,
 or anything already reachable from the remote boundary. No purely-local gate escapes these. For an **unbypassable**
 boundary, gate the MERGE server-side with the CI-gate skill (required checks + branch protection).
@@ -496,6 +497,69 @@ has passed the Forgeward gate. Install Gitleaks as well to activate the independ
 scan; if it is absent the hook says so and keeps marker enforcement active. Re-run the installer
 in a fresh clone and after a plugin update (git hooks aren't cloned, and the enforcer path is
 baked into the installed hook).
+
+### Husky v9
+
+Husky v9 points `core.hooksPath` at `.husky/_/`, a generated, gitignored directory whose
+`pre-push` is a small stub that sources `h`, which sources **your per-user** init file
+(`${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh`) and then runs the repo's tracked
+`.husky/pre-push`. The installer supports Husky **9.1.1 through 9.1.7**: it recognises the stub by its bytes
+(not by the `core.hooksPath` string) and pins the `h` beside it by sha256, accepting exactly the
+three `h` files those versions ship. An `h` it does not know is refused and its digest is
+named (a newer Husky needs a forgeward update). Husky 9.1.0 writes a different stub beside
+9.1.1's `h` and is refused with advice to upgrade; 9.0.11 writes that stub beside an `h` of its
+own and falls to the foreign-hook refusal (older 9.0.x releases were not checked). It then chains through that init file: it writes one delimited block between
+`# >>> forgeward pre-push enforcement >>>` and `# <<< forgeward pre-push enforcement <<<`,
+places it **first** in the file (so no earlier line, such as a `return 0`, can skip it),
+replaces it on a re-install, and leaves every other byte of the file alone. It writes nothing
+into `.husky/_/` (Husky regenerates it) or `.husky/pre-push` (tracked: it would publish your
+machine-specific enforcer path to every clone). The block buffers the push's stdin, runs the
+enforcer on it, and on a pass replays the same bytes to the repo's own `.husky/pre-push`, so
+`git lfs pre-push "$@"` and the like still see the push (unless later `init.sh` code reads
+stdin itself, which would consume it with or without forgeward). To remove it, delete the lines
+between the markers. Everything between the two marker lines is treated as forgeward's and
+replaced on a re-install, so do not put those exact lines in `init.sh` for any other purpose.
+
+- `HUSKY=0` does **not** disable it: Husky sources `init.sh` before it checks `HUSKY`, so the
+  enforcer still runs. That is stronger than the plain hook and visibly different from it.
+- One block serves all of your Husky v9 repos, so the most recent install's enforcer path
+  applies to every one of them. If that path is gone the push fails with one message naming
+  the installer, not a bare 127.
+- Because the block runs first, a `PATH` change made later in `init.sh` does not apply to the
+  enforcer; whatever it needs (`jq`, `python3`, `gitleaks`) belongs in the environment git runs
+  with.
+- The installer refuses, writing nothing and not opting in, when `init.sh` is not a regular file
+  (after following symlinks; a symlink is kept and its target is rewritten), is a dangling
+  symlink, holds a NUL byte, or its path is relative, and when the stub is not executable
+  (`npm install` regenerates it).
+- A Husky hook directory whose `pre-push` stub is missing or modified is refused too (`npm install`
+  regenerates it); nothing is written into `.husky/_`. So is any hook directory holding a file
+  named `h` that cannot be hashed (no `sha256sum` or `shasum`, or unreadable), since it may be
+  Husky's.
+- `GIT_CONFIG` set in the installer's environment, even empty, is refused before anything is
+  written: it redirects `git config`, so the opt-in would land in that file instead of the repo's.
+- A `.husky/_` reached through a symlink is refused: git runs the hook by the link's path, so `h`
+  looks for the repo's `pre-push` beside the link, while git reports the target's path to the
+  installer. A symlinked `.husky` as a whole is fine.
+- After opting in, the installer reads `forgeward.gate` back, ignoring this process's own `git -c`
+  and `GIT_CONFIG_COUNT` overrides. If another scope overrides it (a worktree config) it exits 1
+  saying the block is installed but nothing enforces here.
+- `git push --no-verify` skips it, as for any pre-push hook.
+
+**MUST NOT FIRE ON:** a Husky repo without `forgeward.gate=enabled` (the block is a no-op: no
+stdin read, no output, the repo's hook runs unchanged), and non-Husky repos (the plain and
+gstack `pre-push.local` paths are unchanged).
+
+**CANNOT SEE:** a Husky repo with no `.husky/pre-push` (`h` exits before it sources `init.sh`,
+so the installer refuses and says so); a worktree where `npm install` never ran, which has no
+`.husky/_` and runs no hooks; Husky v4 `.huskyrc`, lefthook, simple-git-hooks and the pre-commit
+framework (refused, with a note that the manager may regenerate the hook and that the
+enforcer line does not belong in its tracked config); a push from an environment whose `HOME`
+or `XDG_CONFIG_HOME` resolves to a different `init.sh` than the installer's (a GUI client, `sudo`,
+another user of a shared clone): `h` sources that other file, the opt-in stays set, and nothing
+enforces there; a push whose own environment redirects `forgeward.gate` (`GIT_CONFIG`,
+`GIT_CONFIG_COUNT`, `git -c`), which the block and the enforcer both honour, as the plain hook
+does; and `git push --no-verify`.
 
 Turn it back **off** for a repo (leaves any shared hook in place; just no-ops there):
 

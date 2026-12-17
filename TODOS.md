@@ -443,7 +443,56 @@ preferring to delete a weightless detail rather than correct it.
   checks. **What would settle it:** the gate (or gate-check) warns when the installed
   hook's enforcer path is not the current plugin root, and the installed hook prints a
   message naming the installer instead of exit 127 when its enforcer no longer exists.
+  Since 0.46.0 the Husky block prints a named message instead of 127, while the plain hook and
+  `pre-push.local` still `exec` a dead path.
   (source: pre-landing review of PR 1, 2026-11-16) **Priority:** P3
+
+- **The installer writes forgeward's plain hook into an absent relative `core.hooksPath`
+  directory.** In a worktree where `core.hooksPath` is relative and its directory is absent (a
+  Husky v9 worktree where `npm install` never ran), the installer `mkdir -p`s `.husky/_` and
+  writes forgeward's plain hook there as an untracked file in the work tree, which `git add -A`
+  would commit with a machine-specific path and Husky's next install overwrites. Left unchanged
+  because the plain path is out of scope for the Husky work. **What would settle it:** refuse, or
+  say so, when the effective hooks dir does not exist and `core.hooksPath` is relative.
+  (source: Husky pre-push work, 2026-12-17) **Priority:** P3
+
+- **The plain install path does not read back `forgeward.gate` after opting in.** The Husky path
+  does, and exits 1 when another scope overrides the value; the plain path still reports
+  success while a worktree config (`extensions.worktreeConfig`) or `GIT_CONFIG_*` leaves the
+  hook inert, or while `GIT_CONFIG` sends the opt-in to another file (the Husky path refuses
+  that). **What would settle it:** the same refusal and read-back before the plain success
+  banner. (source: round-2 and round-3 reviews, 2026-12-17) **Priority:** P3
+
+- **The Husky tests need GNU `sha256sum` and `stat -c`.** The installer falls back to
+  `shasum -a 256`, but H0, H9, H19, H21 and H22 call `sha256sum` directly and H15b uses
+  `stat -c`, so on stock macOS the suite stops at H0 before the fallback is exercised.
+  **What would settle it:** portable test helpers and one case run with only `shasum` on PATH.
+  (source: round-3 review, 2026-12-17) **Priority:** P3
+
+- **Removing `.husky/pre-push` after install silently stops enforcement.** The installer
+  checks that the repo's `.husky/pre-push` exists only at install time. Husky's `h` exits
+  before it sources `init.sh` when the repo script is missing, so a later commit that deletes
+  it turns the forgeward block off with no message. The installer output and README disclose
+  it. **What would settle it:** decide whether the gate or the fast reminder should warn when
+  `core.hooksPath` is a Husky `_` directory and its repo `pre-push` is gone, or accept the
+  residue in DECISIONS.md. (source: forgeward gate on feat/husky-pre-push, targeted,
+  Medium, 2026-12-17) **Priority:** P2
+
+- **The Husky install path has small maintainability and test gaps.** The three digests in
+  `husky_h_digests` carry no Husky version labels, so the next release's digest has to be
+  matched to a version by hand. The first group of Husky refusals repeats `refuse_init`'s
+  closing text inline, with slightly different wording, because `refuse_init` is defined
+  after them. `resolve_link`'s 40-hop limit is a bare literal repeated in its refusal
+  message. Five refusal arms have no test: the installer's `cp -p` snapshot and `mktemp`
+  failures on an unreadable or unwritable `init.sh`, the symlink chain longer than 40
+  links, the `have_sha=0` case (no `sha256sum` or `shasum` on PATH), and the emitted
+  block's two push-time arms ("could not create a temp file to buffer the push" and
+  "could not buffer the push"). The Husky branch is also about 300 lines of top-level
+  code, so the init-file rewrite cannot be tested on its own. **What would settle it:** a
+  version comment per digest, one refusal helper defined before first use, a named hop
+  limit, one case per untested arm asserting its message (and, at install time, that the
+  repo is left not opted in), and optionally the rewrite extracted into a function. (source: forgeward gate on feat/husky-pre-push, two runs,
+  maintainability and testing, Low, 2026-12-17) **Priority:** P3
 
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
   locality clause and diverges on DOS reserved device names.** git's real predicate is
@@ -2152,6 +2201,10 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Gate — evidence engine
 
+- **`scripts/forgeward-gate.py` keeps an unused `HISTORICAL = policy.HISTORICAL` alias.**
+  Nothing in `scripts/` or `test/` reads it; the policy module uses its own `HISTORICAL`.
+  **What would settle it:** delete the alias in the next engine change. (source: 0.45.0
+  advisory-lane review, Low, 2026-12-17) **Priority:** P3
 - **A reviewer that quotes the verdict format in prose loses its verdict, and nothing tells
   it so.** `returned` in `scripts/forgeward_policy.py` counts every line matching
   `\bVERDICT\s*:` (case-insensitive) and requires exactly one, so a review line quoting the
@@ -2972,6 +3025,12 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Docs hygiene
 
+- **`.github/workflows/shellcheck.yml`'s header undercounts the inline suppressions.** It says
+  there are five suppression sites in `scripts/`; `grep -n 'shellcheck disable' scripts/*.sh`
+  finds eight at 0.46.0 (two SC2016 awk programs in `forgeward-workspace-guard.sh` predate
+  this, and 0.46.0 adds an SC2094 in `forgeward-install-pre-push.sh`). **What would settle
+  it:** replace the count with the grep that produces it, or drop the number.
+  (source: shellcheck fix on feat/husky-pre-push, 2026-12-17) **Priority:** P3
 - **Nothing expires an entry, so the open half needs a periodic triage or it silently
   becomes a mix of live work and history.** Raised 2026-08-14 when the open half was ~70KB
   and untriaged; the first triage ran at 0.12.0 (2026-08-16), closing seven entries that

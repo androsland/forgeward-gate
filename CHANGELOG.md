@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.46.0 — Unreleased
+
+### Added
+
+- **`forgeward-install-pre-push.sh` supports Husky v9.** The stub in `.husky/_/` is detected
+  by its content, and enforcement is chained through one delimited block in the user's own
+  `${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh`, never through a repo file. The block acts
+  only on pre-push in repos with `forgeward.gate=enabled`, buffers stdin, runs the enforcer and
+  replays the same bytes to the repo's `.husky/pre-push`. The block is placed first in the file
+  so no earlier line can skip it, and a re-install replaces it and keeps every other byte of the
+  file; the file is published atomically to the resolved target (a symlink to it survives).
+  `HUSKY=0` does not disable it. The installer refuses, writing nothing and not opting in, when
+  `h` is not one of the known Husky `h` files (below), when the stub is not executable, when
+  the repo has no `.husky/pre-push` (Husky never reaches `init.sh` then), when the markers in
+  `init.sh` are unpaired or nested, or when `init.sh` is a dangling symlink, not a regular
+  file, holds a NUL byte or has a relative path.
+- The Husky path is scoped to Husky 9.1.1 through 9.1.7 by the sha256 of `h` (three accepted
+  digests) in place of a line-presence check, which proved neither the order of the lines nor
+  that they were reachable. An unknown `h` is refused naming its digest; a Husky directory
+  with a missing or modified `pre-push` stub is refused; the stub is compared byte for byte.
+  `init.sh` is published with a no-replace hard link when it did not exist, so a file that
+  appears mid-install is never replaced. After opting in the installer reads `forgeward.gate`
+  back, ignoring its own command-scope overrides, and exits 1 when another config scope
+  overrides it; it refuses outright when `GIT_CONFIG` is set, even empty. A symlink chain through
+  names ending in a newline is followed intact, and the kernel, not the installer's own
+  resolution, decides whether it dangles. An `h` that cannot be hashed is refused rather than
+  read as "not Husky's", a directory appearing at `init.sh` mid-install is refused with nothing
+  left inside it, and a `.husky/_` reached through a symlink is refused because git runs the hook
+  by the link's path while reporting the target's.
+- If the enforcer path baked into that block is gone, the push fails with one message naming
+  the installer instead of a bare 127.
+
+### Changed
+
+- The foreign-hook refusal now says when the hook is tracked by the repo and then withholds the
+  add-a-line advice, which would commit a machine-specific path. For an untracked one it adds
+  that a hook manager may regenerate the file and that the line does not belong in the
+  manager's tracked config.
+
 ## 0.45.0 — Unreleased
 
 ### Changed
