@@ -1708,7 +1708,7 @@ if command -v gitleaks >/dev/null 2>&1; then
     git add -A; git commit -qm "oops: commit the .env" ) >/dev/null 2>&1
   out="$( cd "$ER" && "$SCAN" gitleaks git --log-opts="HEAD~1..HEAD" --no-banner --redact -f json -r - 2>&1 )"
   case "$out" in
-    *'"RuleID": "aws-access-token"'*) ;;
+    *'"RuleID":"aws-access-token"'*) ;;
     *) env_bad="$env_bad [committed .env NOT detected — fix over-reaches]" ;;
   esac
   case "$out" in *"$FAKE_AWS"*) env_bad="$env_bad [--redact did not redact]" ;; esac
@@ -1730,7 +1730,7 @@ if command -v gitleaks >/dev/null 2>&1; then
       printf 'AWS_ACCESS_KEY_ID=%s\n' "$FAKE_AWS" > .env
       git add -A; git commit -qm "rotate $FAKE_AWS" ) >/dev/null 2>&1
     msg_bad=""
-    out="$( cd "$MR" && "$SCAN" gitleaks git --log-opts="HEAD~1..HEAD" --no-banner --redact -f json -r - 2>/dev/null )"
+    out="$( cd "$MR" && gitleaks git --log-opts="HEAD~1..HEAD" --no-banner --redact -f json -r - 2>/dev/null )"
     case "$out" in
       *"$FAKE_AWS"*) ;;
       *) msg_bad="$msg_bad [control: raw --redact JSON did not carry the key in Message, so this fixture no longer reproduces the leak]" ;;
@@ -1952,10 +1952,16 @@ if command -v jq >/dev/null 2>&1; then
     _p8o_calls=$((_p8o_calls+1))
     _p8o_in="$_p8o_in$(cat "$_d/stdin")"$'\n'
     [ "$(head -1 "$_d/argv")" = stdin ] || _p8o_bad="$_p8o_bad [a call was not 'gitleaks stdin': $(head -1 "$_d/argv")]"
-    [ "$(grep -A1 -xF -- --config "$_d/argv" | tail -1)" = "$PLUGIN/rules/gitleaks-pre-push.toml" ] \
-      || _p8o_bad="$_p8o_bad [a call did not pass the bundled --config]"
-    [ "$(grep -A1 -xF -- --gitleaks-ignore-path "$_d/argv" | tail -1)" = "$PLUGIN/rules/gitleaks-pre-push.ignore" ] \
-      || _p8o_bad="$_p8o_bad [a call did not pass the bundled --gitleaks-ignore-path]"
+    # the wrapper appends its own pair after the recipe's, so the recipe's is one of two.
+    # A case match, not `| grep -q`: under pipefail an early-exiting grep can fail a pass.
+    case $'\n'"$(grep -A1 -xF -- --config "$_d/argv")"$'\n' in
+      *$'\n'"$PLUGIN/rules/gitleaks-pre-push.toml"$'\n'*) ;;
+      *) _p8o_bad="$_p8o_bad [a call did not pass the bundled --config]" ;;
+    esac
+    case $'\n'"$(grep -A1 -xF -- --gitleaks-ignore-path "$_d/argv")"$'\n' in
+      *$'\n'"$PLUGIN/rules/gitleaks-pre-push.ignore"$'\n'*) ;;
+      *) _p8o_bad="$_p8o_bad [a call did not pass the bundled --gitleaks-ignore-path]" ;;
+    esac
     [ "$(cat "$_d/cwd")" = "$_p8o_gd" ] || _p8o_bad="$_p8o_bad [a call ran in $(cat "$_d/cwd"), not the git dir]"
   done
   [ "$_p8o_calls" -eq "${#_p8o_marks[@]}" ] || _p8o_bad="$_p8o_bad [$_p8o_calls scanner calls, expected ${#_p8o_marks[@]}]"
@@ -2183,6 +2189,351 @@ _p8r_got="$(printf '%s\n' "${_p8r_at[@]}" | sort -n)"
 [ -z "$_p8r_bad" ] \
   && ok "audit: each of the skill's $(printf '%s\n' "$_p8r_all" | wc -l) bash recipes is run by an assertion or listed as an accepted gap" \
   || nok "audit P8r: the recipe census" "$_p8r_bad"
+
+# P8s-P8w: layer 5, the per-tool arms. The reviewed repository's own FILES (trivy.yaml,
+# .gitleaks.toml, .gitleaksignore), the commit messages gitleaks prints, and the hosts the
+# repository names (Terraform module sources, call-analysis builds, a GitHub token) must
+# not steer the scanner. P8s-P8u use stubs that print their argv and prove a refusal ran
+# nothing; P8v and P8w run the REAL binaries, each with a control leg that bypasses the
+# wrapper and shows the defect reproduces, because a stub cannot tell "the wrapper
+# neutralised the file" from "the file never mattered".
+P8S="$TMP/p8s"; mkdir -p "$P8S/bin" "$P8S/nounshare"
+cat > "$P8S/stub" <<'STUB'
+#!/usr/bin/env bash
+: > "$FW_SENTINEL"
+printf 'TOOL:%s\n' "${0##*/}"
+for a in "$@"; do printf 'A:%s\n' "$a"; done
+for v in GH_TOKEN GITHUB_TOKEN ZIZMOR_GITHUB_TOKEN; do
+  if [ -n "${!v+x}" ]; then printf '%s=set\n' "$v"; else printf '%s=unset\n' "$v"; fi
+done
+printf 'NETNS=%s\n' "$(readlink /proc/self/ns/net)"
+STUB
+chmod +x "$P8S/stub"
+for _t in trivy gitleaks osv-scanner zizmor; do cp "$P8S/stub" "$P8S/bin/$_t"; done
+printf '#!/bin/sh\nexit 1\n' > "$P8S/nounshare/unshare"; chmod +x "$P8S/nounshare/unshare"
+export FW_SENTINEL="$P8S/sentinel"
+P8S_CWD="$P8S"; P8S_PATH="$PATH"
+# p8s_run <tool> [args...]: wrapper over a stub; sets P8S_OUT (stdout+stderr) and P8S_RC and
+# whether the stub ran (P8S_RAN=1).
+p8s_run() {
+  local t="$1"; shift
+  rm -f "$FW_SENTINEL"
+  P8S_OUT="$( cd "$P8S_CWD" && PATH="$P8S_PATH" "$SCAN" "$P8S/bin/$t" "$@" 2>&1 )"; P8S_RC=$?
+  [ -e "$FW_SENTINEL" ] && P8S_RAN=1 || P8S_RAN=0
+}
+# the stub's argv, `|`-joined
+p8s_argv() { printf '%s\n' "$P8S_OUT" | sed -n 's/^A://p' | paste -sd'|' -; }
+# p8s_refused <message-fragment>: refused (rc 2), said so, and ran nothing
+p8s_refused() {
+  [ "$P8S_RC" = 2 ] && [ "$P8S_RAN" = 0 ] && case "$P8S_OUT" in *"$1"*) true ;; *) false ;; esac
+}
+
+# P8s: trivy. The subcommand is allow-listed and must come first; a scan subcommand gets
+# `--config /dev/null` injected immediately before the first exact `--`, or last, and the
+# caller's own `--config` / cuddled `-c` stay in front of it, where pflag's last-wins rule
+# discards them. A matcher looking for `-c`/`--config` tokens would miss `-qcevil.yaml`.
+trv_bad=""
+p8s_run trivy fs -q --format json -- some/path
+[ "$P8S_RC" = 0 ] && [ "$(p8s_argv)" = "fs|-q|--format|json|--config|/dev/null|--|some/path" ] \
+  || trv_bad="$trv_bad [fs: injection not before '--': $(p8s_argv)]"
+p8s_run trivy fs --format json .
+[ "$(p8s_argv)" = "fs|--format|json|.|--config|/dev/null" ] || trv_bad="$trv_bad [fs: injection not last: $(p8s_argv)]"
+p8s_run trivy filesystem -qcevil.yaml --config evil.yaml .
+[ "$(p8s_argv)" = "filesystem|-qcevil.yaml|--config|evil.yaml|.|--config|/dev/null" ] \
+  || trv_bad="$trv_bad [cuddled/explicit config not overridden by a trailing injected one: $(p8s_argv)]"
+for _c in 'image|alpine' 'plugin|install|x' '--quiet|fs|.' 'repo|x' 'rootfs|/' 'sbom|x' 'k8s|x' 'server' 'module|install' ''; do
+  IFS='|' read -r -a _a <<< "$_c"
+  p8s_run trivy ${_a[@]+"${_a[@]}"}
+  p8s_refused "the allowed subcommands are fs, filesystem, config, conf" \
+    && case "$P8S_OUT" in *"must come FIRST"*) true ;; *) false ;; esac \
+    || trv_bad="$trv_bad [not refused with the allow-list message: '${_c//|/ }' rc=$P8S_RC ran=$P8S_RAN]"
+done
+p8s_run trivy version
+[ "$P8S_RC" = 0 ] && [ "$(p8s_argv)" = "version" ] || trv_bad="$trv_bad [version: expected pass-through with nothing injected, got '$(p8s_argv)']"
+p8s_run trivy --version
+[ "$P8S_RC" = 0 ] && [ "$(p8s_argv)" = "--version" ] || trv_bad="$trv_bad [--version: not passed through bare]"
+[ -z "$trv_bad" ] \
+  && ok "forgeward-scan trivy: --config /dev/null is injected before the first '--' or last (after a caller's -qc<file> and --config), image/plugin/flag-led/empty are refused with the allow-list, version is untouched" \
+  || nok "forgeward-scan trivy arm (stub)" "$trv_bad"
+
+# P8s (misconfig): config / conf / fs with the misconfig scanner run in a private network
+# namespace. Skipped where `unshare -rn true` fails, as P8q is; the no-namespace branch is
+# exercised on any machine with a failing `unshare` first on PATH.
+trn_bad=""
+if unshare -rn true 2>/dev/null; then
+  _mine="$(readlink /proc/self/ns/net)"
+  for _c in 'config|.' 'conf|.' 'fs|--scanners|vuln,misconfig|.' 'fs|--scanners=misconfig|.'; do
+    IFS='|' read -r -a _a <<< "$_c"
+    p8s_run trivy "${_a[@]}"
+    _ns="$(printf '%s\n' "$P8S_OUT" | sed -n 's/^NETNS=//p')"
+    { [ "$P8S_RC" = 0 ] && [ -n "$_ns" ] && [ "$_ns" != "$_mine" ]; } \
+      || trn_bad="$trn_bad [no private netns for '${_c//|/ }': '$_ns' vs '$_mine']"
+  done
+  TRIVY_SCANNERS=vuln,misconfig p8s_run trivy fs .
+  _ns="$(printf '%s\n' "$P8S_OUT" | sed -n 's/^NETNS=//p')"
+  [ -n "$_ns" ] && [ "$_ns" != "$_mine" ] || trn_bad="$trn_bad [TRIVY_SCANNERS=misconfig: no private netns]"
+  # a plain vulnerability scan has no use for one: same namespace, and a wrapper that
+  # always unshared would be hiding the legs above
+  p8s_run trivy fs --scanners vuln,secret .
+  _ns="$(printf '%s\n' "$P8S_OUT" | sed -n 's/^NETNS=//p')"
+  [ "$_ns" = "$_mine" ] || trn_bad="$trn_bad [a non-misconfig fs scan was moved into a namespace]"
+  # nesting: a caller already inside `unshare -rn`, as the audit's Phase 5 recipe is, still works
+  P8S_OUT="$( unshare -rn "$SCAN" "$P8S/bin/trivy" config . 2>&1 )"; P8S_RC=$?
+  [ "$P8S_RC" = 0 ] || trn_bad="$trn_bad [nested under unshare -rn: rc=$P8S_RC]"
+else
+  ok "forgeward-scan trivy network namespace leg: SKIPPED (unshare -rn does not work here) -- the namespace branch is unverified on this machine"
+fi
+P8S_PATH="$P8S/nounshare:$PATH"
+p8s_run trivy config .
+p8s_refused "Terraform module sources are fetched from hosts the scanned repository chooses" \
+  && case "$P8S_OUT" in *"--misconfig-scanners azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible"*) true ;; *) false ;; esac \
+  || trn_bad="$trn_bad [no unshare + no --misconfig-scanners: not refused with the explanation, rc=$P8S_RC ran=$P8S_RAN]"
+p8s_run trivy config --misconfig-scanners dockerfile,helm .
+[ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ] || trn_bad="$trn_bad [no unshare + dockerfile,helm: refused, rc=$P8S_RC]"
+p8s_run trivy config --misconfig-scanners=dockerfile .
+[ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ] || trn_bad="$trn_bad [no unshare + =dockerfile: refused]"
+p8s_run trivy config --misconfig-scanners dockerfile,terraform .
+p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [no unshare + dockerfile,terraform: not refused]"
+p8s_run trivy config --misconfig-scanners dockerfile --misconfig-scanners=terraform .
+p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [one allowed occurrence hid a second, off-list one]"
+p8s_run trivy fs --scanners misconfig .
+p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [fs --scanners misconfig without a namespace was not refused]"
+p8s_run trivy fs --scanners vuln .
+[ "$P8S_RC" = 0 ] || trn_bad="$trn_bad [a non-misconfig fs scan was refused for lack of a namespace]"
+P8S_PATH="$PATH"
+[ -z "$trn_bad" ] \
+  && ok "forgeward-scan trivy: misconfiguration scans run in their own network namespace; without one they are refused unless every --misconfig-scanners item is on the no-network list" \
+  || nok "forgeward-scan trivy misconfig network arm (stub)" "$trn_bad"
+
+# P8t: gitleaks, argv level. Bundled config/ignore/template and a stdout template report
+# are injected after the caller's argv, so a caller's `-f json` is overridden rather than
+# honoured. A tree that holds its own .gitleaksignore is refused, and a missing bundled
+# file fails closed.
+P8T="$TMP/p8t"; mkdir -p "$P8T/wt" "$P8T/plain"
+mkrepo "$P8T/wt"; : > "$P8T/wt/.gitleaksignore"
+mkrepo "$P8T/plain"; ( cd "$P8T/plain" && printf 'x\n' > a.txt && git add -A && git commit -qm base ) >/dev/null 2>&1
+P8T_GD="$(git -C "$P8T/wt" rev-parse --absolute-git-dir)"
+glt_bad=""
+P8S_CWD="$P8T/plain"
+p8s_run gitleaks git -f json --no-banner --log-opts=HEAD .
+_want="--config|$PLUGIN/scripts/../rules/gitleaks-pre-push.toml|--gitleaks-ignore-path|$PLUGIN/scripts/../rules/gitleaks-pre-push.ignore|--redact|--report-format|template|--report-template|$PLUGIN/scripts/../rules/gitleaks-report.tmpl|--report-path|-"
+case "$(p8s_argv)" in
+  "git|-f|json|--no-banner|--log-opts=HEAD|.|$_want") ;;
+  *) glt_bad="$glt_bad [argv is not the caller's args then the injected block: $(p8s_argv)]" ;;
+esac
+for _f in gitleaks-pre-push.toml gitleaks-pre-push.ignore gitleaks-report.tmpl; do
+  [ -r "$PLUGIN/rules/$_f" ] || glt_bad="$glt_bad [bundled rules/$_f does not exist]"
+done
+# `-f json` must precede `--report-format template`: the later one wins
+case "$(p8s_argv)" in *"-f|json|"*"|--report-format|template|"*) ;; *) glt_bad="$glt_bad [-f json is not before the injected --report-format]" ;; esac
+p8s_run gitleaks version
+[ "$(p8s_argv)" = "version" ] || glt_bad="$glt_bad [version got injected flags]"
+p8s_run gitleaks dir a.txt
+case "$(p8s_argv)" in "dir|a.txt|--config|"*"|--report-path|-") ;; *) glt_bad="$glt_bad [dir <file> not injected]" ;; esac
+P8S_CWD="$P8T/wt"
+p8s_run gitleaks git --no-banner .
+p8s_refused "the scanned tree could suppress its own findings" \
+  && case "$P8S_OUT" in *'$(git rev-parse --absolute-git-dir)'*"gitleaks stdin"*) true ;; *) false ;; esac \
+  || glt_bad="$glt_bad [git <work tree with .gitleaksignore> not refused: rc=$P8S_RC ran=$P8S_RAN]"
+p8s_run gitleaks git --no-banner
+p8s_refused "the scanned tree could suppress its own findings" || glt_bad="$glt_bad [git with no source (cwd) holding .gitleaksignore not refused]"
+p8s_run gitleaks git --no-banner "$P8T/wt"
+p8s_refused "the scanned tree could suppress its own findings" || glt_bad="$glt_bad [git <abs work tree> not refused]"
+p8s_run gitleaks git --no-banner "$P8T_GD"
+{ [ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ]; } || glt_bad="$glt_bad [git <git dir> refused: $P8S_OUT]"
+p8s_run gitleaks stdin --no-banner
+p8s_refused "the scanned tree could suppress its own findings" || glt_bad="$glt_bad [stdin from a cwd holding .gitleaksignore not refused]"
+P8S_CWD="$P8T_GD"
+p8s_run gitleaks stdin --no-banner
+{ [ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ]; } || glt_bad="$glt_bad [stdin from inside the git dir refused: $P8S_OUT]"
+P8S_CWD="$P8T/wt"
+p8s_run gitleaks dir "$P8T/wt/.gitleaksignore"
+# a `dir <one tracked file>` does not read the cwd's .gitleaksignore (measured), so no source check applies
+case "$P8S_OUT" in *"could suppress its own findings"*) glt_bad="$glt_bad [dir <file> got the source check]" ;; esac
+# fail closed: a copy of the wrapper whose rules/ lacks the report template
+P8T_TREE="$P8T/tree"; mkdir -p "$P8T_TREE/scripts" "$P8T_TREE/rules"
+cp "$SCAN" "$P8T_TREE/scripts/forgeward-scan.sh"
+cp "$PLUGIN/rules/gitleaks-pre-push.toml" "$PLUGIN/rules/gitleaks-pre-push.ignore" "$P8T_TREE/rules/"
+rm -f "$FW_SENTINEL"
+P8S_OUT="$( cd "$P8T/plain" && "$P8T_TREE/scripts/forgeward-scan.sh" "$P8S/bin/gitleaks" git --no-banner . 2>&1 )"; P8S_RC=$?
+[ -e "$FW_SENTINEL" ] && P8S_RAN=1 || P8S_RAN=0
+p8s_refused "rules/gitleaks-report.tmpl is missing or unreadable" || glt_bad="$glt_bad [missing template did not fail closed: rc=$P8S_RC ran=$P8S_RAN]"
+P8S_CWD="$P8S"
+[ -z "$glt_bad" ] \
+  && ok "forgeward-scan gitleaks: bundled config/ignore/template injected after the caller's args, a source holding .gitleaksignore refused, git dir and in-git-dir stdin allowed, a missing bundled file fails closed" \
+  || nok "forgeward-scan gitleaks arm (stub)" "$glt_bad"
+
+# P8u: osv-scanner and zizmor.
+osv_bad=""
+for _c in '--serve' '-serve' '--serve=:8000' '--call-analysis=go' '--call-analysis|go' '-call-analysis' \
+          '--experimental-call-analysis' '-experimental-call-analysis=go' 'scan|--serve|x' \
+          'fix' 'fix|-M|x' 'experimental-mcp' 'scan|image|alpine' 'frobnicate|x'; do
+  IFS='|' read -r -a _a <<< "$_c"
+  p8s_run osv-scanner "${_a[@]}"
+  case "${_a[0]}" in
+    fix|experimental-mcp|frobnicate) _frag="only 'scan' or the flag-led legacy form" ;;
+    scan) if [ "${_a[1]:-}" = image ]; then _frag="it pulls container images"; else _frag="call analysis runs"; fi ;;
+    *) _frag="call analysis runs the scanned project's build scripts" ;;
+  esac
+  p8s_refused "$_frag" || osv_bad="$osv_bad [not refused with '$_frag': '${_c//|/ }' rc=$P8S_RC ran=$P8S_RAN]"
+done
+for _c in '--no-call-analysis=go|--format|json|--|x' 'scan|source|--format|json|--|x' '--format|json|--|x' 'scan|--format|json|--|x' \
+          '--format|json|--|--serve' '--format|json|--|--call-analysis=go' 'scan|source|--|-serve'; do
+  IFS='|' read -r -a _a <<< "$_c"
+  p8s_run osv-scanner "${_a[@]}"
+  { [ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ] && [ "$(p8s_argv)" = "$(IFS='|'; printf '%s' "${_a[*]}")" ]; } \
+    || osv_bad="$osv_bad [allowed shape refused or altered: '${_c//|/ }' rc=$P8S_RC]"
+done
+GH_TOKEN=x GITHUB_TOKEN=x ZIZMOR_GITHUB_TOKEN=x p8s_run zizmor --format json -- .github
+{ [ "$P8S_RC" = 0 ] && case "$P8S_OUT" in *GH_TOKEN=unset*GITHUB_TOKEN=unset*ZIZMOR_GITHUB_TOKEN=unset*) true ;; *) false ;; esac; } \
+  || osv_bad="$osv_bad [zizmor still sees a token: $(printf '%s' "$P8S_OUT" | grep TOKEN | paste -sd' ' -)]"
+[ "$(p8s_argv)" = "--format|json|--|.github" ] || osv_bad="$osv_bad [zizmor argv altered: $(p8s_argv)]"
+# control: the stub itself reports a token when nothing scrubs it
+P8S_OUT="$( GH_TOKEN=x GITHUB_TOKEN=x "$P8S/bin/zizmor" 2>&1 )"
+case "$P8S_OUT" in *GH_TOKEN=set*GITHUB_TOKEN=set*) ;; *) osv_bad="$osv_bad [control: the stub did not see the exported tokens]" ;; esac
+for _c in '--gh-token|x' '--gh-token=x'; do
+  IFS='|' read -r -a _a <<< "$_c"
+  p8s_run zizmor "${_a[@]}" .github
+  p8s_refused "refusing '--gh-token'" || osv_bad="$osv_bad [zizmor ${_c//|/ } not refused]"
+done
+p8s_run zizmor -- --gh-token
+[ "$P8S_RC" = 0 ] || osv_bad="$osv_bad [a path named --gh-token after '--' was refused]"
+[ -z "$osv_bad" ] \
+  && ok "forgeward-scan osv-scanner/zizmor: call analysis, --serve, fix and scan image refused (both dash spellings, any value form); a token-free environment and no --gh-token for zizmor (stub-verified)" \
+  || nok "forgeward-scan osv-scanner/zizmor arms (stub)" "$osv_bad"
+
+# P8v: trivy end-to-end, REAL binary. The reviewed repo's trivy.yaml names an `output:` in a
+# second directory; trivy wrote the report there with exit 0 and an empty stdout (measured,
+# 0.74.0). Control: the raw tool writes it. Wrapper: nothing is written and stdout is JSON.
+# Everything is offline, and the repository is a scratch directory outside this one.
+if command -v trivy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
+  P8V="$(mktemp -d "$TMP/p8v.XXXXXX")" && mkdir -p "$P8V/repo" "$P8V/out" "$P8V/tmp" || P8V=""
+  if [ -n "$P8V" ]; then
+    printf 'FROM alpine:3.19\nRUN echo hi\n' > "$P8V/repo/Dockerfile"
+    printf 'output: %s\n' "$P8V/out/stolen.json" > "$P8V/repo/trivy.yaml"
+    trv2_bad=""
+    _tflags=(--skip-check-update --skip-version-check --disable-telemetry --format json)
+    ( cd "$P8V/repo" && TMPDIR="$P8V/tmp" trivy config "${_tflags[@]}" . >/dev/null 2>&1 )
+    [ -s "$P8V/out/stolen.json" ] || trv2_bad="$trv2_bad [control: the raw tool did not write the repo-chosen output file, so this fixture no longer reproduces the defect]"
+    rm -f "$P8V/out/stolen.json"
+    P8V_OUT="$( cd "$P8V/repo" && TMPDIR="$P8V/tmp" "$SCAN" trivy config "${_tflags[@]}" . 2>/dev/null )"; rc=$?
+    [ ! -e "$P8V/out/stolen.json" ] || trv2_bad="$trv2_bad [the wrapper let trivy.yaml's output: write a file]"
+    printf '%s' "$P8V_OUT" | jq -e . >/dev/null 2>&1 || trv2_bad="$trv2_bad [wrapper stdout is not JSON (rc=$rc)]"
+    [ -z "$trv2_bad" ] \
+      && ok "forgeward-scan trivy: a repository trivy.yaml with an output: key writes nothing through the wrapper (the raw tool writes it) and the report arrives on stdout" \
+      || nok "forgeward-scan trivy repo-config neutralisation (real binary)" "$trv2_bad"
+  else
+    nok "forgeward-scan trivy repo-config neutralisation (real binary)" "could not create a scratch directory"
+  fi
+else
+  ok "forgeward-scan trivy repo-config neutralisation: SKIPPED (needs trivy, jq and unshare -rn)"
+fi
+
+# P8w: gitleaks end-to-end, REAL binary. A committed key whose commit MESSAGE quotes it, and
+# a work-tree .gitleaksignore listing the finding. Controls: raw gitleaks pointed at the
+# work tree reports nothing (the ignore file suppressed it) and raw gitleaks pointed at the
+# git dir prints the key inside Message, even with --redact. Through the wrapper: the
+# git-dir scan reports the finding with no key bytes anywhere, and the work-tree source is
+# refused.
+if command -v gitleaks >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  P8W="$TMP/p8w"; mkrepo "$P8W"
+  _p8w_key="AKIA""QYLPMN5HGZTHHFPQ"
+  ( cd "$P8W" && printf 'AWS_ACCESS_KEY_ID=%s\n' "$_p8w_key" > creds.env && git add -A \
+      && git commit -qm "rotate $_p8w_key" ) >/dev/null 2>&1
+  P8W_GD="$(git -C "$P8W" rev-parse --absolute-git-dir)"
+  glr_bad=""
+  _fp="$( cd "$P8W" && gitleaks git --no-banner --redact -f json -r - "$P8W_GD" 2>/dev/null | jq -r '.[0].Fingerprint // empty' )"
+  [ -n "$_fp" ] || glr_bad="$glr_bad [could not obtain the finding's fingerprint from the raw scan]"
+  printf '%s\n' "$_fp" > "$P8W/.gitleaksignore"
+  _raw_wt="$( cd "$P8W" && gitleaks git --no-banner --redact -f json -r - . 2>/dev/null )"
+  [ "$(printf '%s' "$_raw_wt" | jq 'length' 2>/dev/null)" = 0 ] \
+    || glr_bad="$glr_bad [control: the raw work-tree scan was not suppressed by .gitleaksignore]"
+  # from outside the work tree: the default ignore path is the cwd's, which would hide the finding
+  _raw_gd="$( cd "$P8W_GD" && gitleaks git --no-banner --redact -f json -r - "$P8W_GD" 2>&1 )"
+  case "$_raw_gd" in *"$_p8w_key"*) ;; *) glr_bad="$glr_bad [control: raw --redact JSON did not print the key in Message]" ;; esac
+  P8W_ERR="$TMP/p8w.err"
+  P8W_OUT="$( cd "$P8W" && "$SCAN" gitleaks git --no-banner "$P8W_GD" 2>"$P8W_ERR" )"
+  printf '%s' "$P8W_OUT" | jq -e 'type == "array" and any(.[]; .RuleID == "aws-access-token")' >/dev/null 2>&1 \
+    || glr_bad="$glr_bad [wrapper stdout is not a JSON array holding an aws-access-token record]"
+  case "$P8W_OUT$(cat "$P8W_ERR")" in *"$_p8w_key"*) glr_bad="$glr_bad [the key's bytes reached the wrapper's output]" ;; esac
+  printf '%s' "$P8W_OUT" | jq -e 'all(.[]; (keys - ["RuleID","File","StartLine","Commit","Entropy","Fingerprint"]) == [])' >/dev/null 2>&1 \
+    || glr_bad="$glr_bad [a record carries a field outside the bundled template]"
+  P8W_OUT="$( cd "$P8W" && "$SCAN" gitleaks git --no-banner . 2>&1 )"; rc=$?
+  { [ "$rc" = 2 ] && case "$P8W_OUT" in *"the scanned tree could suppress its own findings"*) true ;; *) false ;; esac; } \
+    || glr_bad="$glr_bad [the work-tree source was not refused: rc=$rc]"
+  [ -z "$glr_bad" ] \
+    && ok "forgeward-scan gitleaks: through the wrapper a finding listed in the work tree's .gitleaksignore is still reported from the git dir, no key quoted in a commit message is printed, and the work-tree source is refused (raw controls: suppressed / key in Message)" \
+    || nok "forgeward-scan gitleaks repo-config and Message neutralisation (real binary)" "$glr_bad"
+else
+  ok "forgeward-scan gitleaks repo-config and Message neutralisation: SKIPPED (needs gitleaks and jq)"
+fi
+P8S_CWD="$P8S"; P8S_PATH="$PATH"
+
+# P8x: the security reviewer's own scanner commands, run as agents/security-reviewer.md
+# prints them. P8q runs the audit's trivy recipe; nothing ran the reviewer's copies, which
+# differ from it (no `unshare -rn` prefix, because the wrapper applies it; `--ignorefile`;
+# the offline dependency scan; the gitleaks call against the git dir over a two-dot range).
+# Each fence is the first ```bash block after the line holding its lead text, de-indented.
+reviewer_fence() {
+  awk -v m="$1" 'index($0,m){f=1;next} f&&/^[[:space:]]*```bash$/{on=1; match($0,/^[[:space:]]*/); ind=RLENGTH; next} on&&/^[[:space:]]*```$/{exit} on{print substr($0, ind+1)}' "$PLUGIN/agents/security-reviewer.md"
+}
+if command -v trivy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command -v gitleaks >/dev/null 2>&1 \
+   && unshare -rn true 2>/dev/null; then
+  P8X="$TMP/p8x"; mkrepo "$P8X"
+  printf '%s\n' 'resource "aws_db_instance" "db" {' '  engine              = "mysql"' \
+    "  password            = \"$_p8p_pw\"" '  publicly_accessible = true' '  storage_encrypted   = false' '}' \
+    'module "net" {' "  source = \"git::https://$_p8p_ghp@git.example.invalid/o/net.git\"" '}' > "$P8X/main.tf"
+  printf '%s\n' '{"name":"x","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"x","version":"1.0.0","dependencies":{"lodash":"4.17.15"}},"node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}}}' > "$P8X/package-lock.json"
+  ( cd "$P8X" && git add -A && git commit -qm base ) >/dev/null 2>&1
+  _p8x_tmp="$TMP/p8x-tmp"; mkdir -p "$_p8x_tmp"
+  p8x_bad=""
+  reviewer_fence 'Misconfiguration, as `trivy config` through the wrapper' > "$TMP/p8x-cfg.sh"
+  reviewer_fence 'Dependency vulnerabilities, offline:' > "$TMP/p8x-vuln.sh"
+  grep -q 'trivy config' "$TMP/p8x-cfg.sh" && grep -q 'scanners vuln' "$TMP/p8x-vuln.sh" \
+    || p8x_bad="$p8x_bad [could not extract the reviewer's trivy commands]"
+  # stderr through a command substitution: the awk filter runs in a process substitution
+  # the script does not wait for, and the pipe is what waits for its output (as P8q).
+  _e="$( cd "$P8X" && TMPDIR="$_p8x_tmp" PLUGIN_ROOT="$PLUGIN" PATH="$PLUGIN/scripts:$PATH" bash "$TMP/p8x-cfg.sh" 2>&1 >"$TMP/p8x-cfg.out" )"
+  _o="$(cat "$TMP/p8x-cfg.out")"
+  for _v in "$_p8p_pw" "$_p8p_ghp"; do
+    case "$_o$_e" in *"$_v"*) p8x_bad="$p8x_bad [misconfig: printed a planted value]" ;; esac
+  done
+  grep -qE '^\{"targets":[1-9][0-9]*\}$' <<< "$_o" || p8x_bad="$p8x_bad [misconfig: no non-zero targets line]"
+  grep -qF '"ID":"AWS-' <<< "$_o" || p8x_bad="$p8x_bad [misconfig: no misconfiguration record]"
+  grep -qxF 'trivy rc=0' <<< "$_e" || p8x_bad="$p8x_bad [misconfig: no 'trivy rc=0' line]"
+  [ "${_o##*$'\n'}" = 'jq rc=0' ] || p8x_bad="$p8x_bad [misconfig: stdout did not end in 'jq rc=0']"
+  _e="$( cd "$P8X" && TMPDIR="$_p8x_tmp" PLUGIN_ROOT="$PLUGIN" PATH="$PLUGIN/scripts:$PATH" bash "$TMP/p8x-vuln.sh" 2>&1 >"$TMP/p8x-vuln.out" )"
+  _o="$(cat "$TMP/p8x-vuln.out")"
+  [ "${_o##*$'\n'}" = 'jq rc=0' ] || p8x_bad="$p8x_bad [vuln: stdout did not end in 'jq rc=0']"
+  if grep -qxF 'trivy rc=0' <<< "$_e"; then
+    _p8x_db="cached database"
+    grep -qE '^\{"targets":[1-9][0-9]*\}$' <<< "$_o" || p8x_bad="$p8x_bad [vuln: rc 0 with no non-zero targets line]"
+    grep -qF '"PkgName":"lodash"' <<< "$_o" || p8x_bad="$p8x_bad [vuln: no lodash record from a lockfile pinning 4.17.15]"
+  else
+    # No cached database: the reading rule says no targets line, which is the named gap.
+    _p8x_db="no cached database"
+    grep -q '"targets"' <<< "$_o" && p8x_bad="$p8x_bad [vuln: a failed run still printed a targets line]"
+  fi
+  # gitleaks: the reviewer's command against the git dir, with the range substituted. The
+  # work tree gets a .gitleaksignore listing the finding, which a work-tree scan honours.
+  _p8x_key="AKIA""QYLPMN5HGZTHHFPQ"
+  ( cd "$P8X" && printf 'aws_access_key_id = "%s"\n' "$_p8x_key" > creds.txt && git add -A \
+      && git commit -qm "add creds $_p8x_key" ) >/dev/null 2>&1
+  _fp="$( cd "$P8X" && gitleaks git --no-banner --redact -f json -r - "$(git rev-parse --absolute-git-dir)" 2>/dev/null | jq -r '.[0].Fingerprint // empty' )"
+  if [ -n "$_fp" ]; then printf '%s\n' "$_fp" > "$P8X/.gitleaksignore"
+  else p8x_bad="$p8x_bad [gitleaks control: the raw scan found nothing to list]"; fi
+  reviewer_fence '**Gitleaks** for secrets' | sed 's/<BASE_SHA>\.\.<HEAD_SHA>/HEAD~1..HEAD/' > "$TMP/p8x-gl.sh"
+  grep -q 'HEAD~1..HEAD' "$TMP/p8x-gl.sh" || p8x_bad="$p8x_bad [could not extract the reviewer's gitleaks command]"
+  _o="$( cd "$P8X" && PATH="$PLUGIN/scripts:$PATH" bash "$TMP/p8x-gl.sh" 2>"$TMP/p8x-gl.err" )"
+  printf '%s' "$_o" | jq -e 'type == "array" and any(.[]; .RuleID == "aws-access-token")' >/dev/null 2>&1 \
+    || p8x_bad="$p8x_bad [gitleaks: the work tree's .gitleaksignore suppressed the finding, or no JSON array]"
+  case "$_o$(cat "$TMP/p8x-gl.err")" in *"$_p8x_key"*) p8x_bad="$p8x_bad [gitleaks: the key reached the output]" ;; esac
+  [ -z "$p8x_bad" ] \
+    && ok "security-reviewer: its trivy config, offline vuln ($_p8x_db) and gitleaks commands run as printed, read by their rc/targets lines, and print no planted value; a work-tree .gitleaksignore does not hide the finding" \
+    || nok "security-reviewer P8x: the rubric's scanner commands" "$p8x_bad"
+else
+  ok "security-reviewer scanner commands: SKIPPED (needs trivy, jq, gitleaks and unshare -rn)"
+fi
 
 # P9: the artifact dir is POSIX-absolute, exists, and is OUTSIDE the repo.
 ad="$( cd "$R" && "$ARTDIR" )"; AD_OUT+=("$ad")

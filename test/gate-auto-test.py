@@ -962,7 +962,7 @@ class AutoByteIdentity(inc.Repo):
         self.assertTrue(present, "this test compares with the {} engine at {}, which this clone lacks: "
                         "run git fetch --unshallow".format(label, commit))
         listing = subprocess.check_output(
-            ["git", "-C", str(ROOT), "ls-tree", "-r", commit, "--", "scripts", "agents"],
+            ["git", "-C", str(ROOT), "ls-tree", "-r", commit, "--", "scripts"],
             env=self.env).decode().splitlines()
         self.assertGreater(len(listing), 10)
         for line in listing:
@@ -972,6 +972,14 @@ class AutoByteIdentity(inc.Repo):
             path.write_bytes(subprocess.check_output(
                 ["git", "-C", str(ROOT), "show", commit + ":" + name], env=self.env))
             path.chmod(0o755 if meta.startswith("100755") else 0o644)
+        # Both engines read today's rubric files. A plan records each rubric's sha256, so an
+        # old engine reading its own commit's rubrics would differ on every rubric edit since
+        # that commit, and the comparison would be about the rubric text, not the engine.
+        rubrics = sorted((ROOT / "agents").glob("*-reviewer.md"))
+        self.assertGreater(len(rubrics), 10)
+        (old / "agents").mkdir(parents=True, exist_ok=True)
+        for source in rubrics:
+            (old / "agents" / source.name).write_bytes(source.read_bytes())
         return [sys.executable, "-I", "-B", "-S", str(old / "scripts/forgeward-gate.py")]
 
     def preflight_both(self, profile, request, legacy=None):
@@ -1042,15 +1050,13 @@ class AutoByteIdentity(inc.Repo):
                             reports[0], int(expected != "PASS"))[0])
 
     def test_with_supply_chain_only_the_lane_changes(self):
-        """0.45.0 changes a standard plan's supply-chain IDs and the supply-chain rubric, and nothing else."""
+        """0.45.0 changes a standard plan's supply-chain IDs, and nothing else, on the same rubrics."""
         request = self.request()
         for profile in ("standard", "full"):
             with self.subTest(profile=profile):
                 old, new = (json.loads((d / "plan.json").read_bytes()) for d in self.preflight_both(profile, request))
                 self.assertIn(ADVISORIES, old["required"]["supply-chain"])
                 self.assertEqual(ADVISORIES in new["required"]["supply-chain"], profile == "full")
-                self.assertNotEqual(old["rubrics"]["supply-chain"], new["rubrics"]["supply-chain"])
-                new["rubrics"]["supply-chain"] = old["rubrics"]["supply-chain"]
                 if profile == "standard":
                     self.assertNotIn(ADVISORIES, new["capabilities"])
                     new["required"]["supply-chain"] = old["required"]["supply-chain"]

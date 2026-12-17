@@ -199,6 +199,19 @@ line**, whatever the flags; that was measured with the bundled config too. Phase
 `git log -G` searches still list such a line, so a history hit with no gitleaks record
 beside it needs its own look.
 
+**What the wrapper does itself, per tool.** For trivy it requires the subcommand first
+(`fs`, `filesystem`, `config`, `conf`, or version/help) and appends `--config /dev/null` as the
+last option, because trivy loads `trivy.yaml` from the current directory and the last
+`--config` wins; a call that can run misconfiguration checks runs inside `unshare -rn` when that
+works, and is refused where it does not unless `--misconfig-scanners` is passed with a list that
+leaves Terraform out. For gitleaks, on `git`, `dir`, `file`, `directory` and `stdin`, it appends
+the bundled config and ignore file, `--redact`, and a report template that prints only rule id,
+file, line, commit, entropy and fingerprint; it refuses a `git` scan whose source directory holds
+a `.gitleaksignore`, and a `stdin` scan run from such a directory. For zizmor it unsets
+`GH_TOKEN`, `GITHUB_TOKEN` and `ZIZMOR_GITHUB_TOKEN` and refuses `--gh-token`. The recipes in this
+skill still pass those flags explicitly: the wrapper's append is the enforcement, not a reason to
+drop them, and the `jq` filters stay because a filter is what keeps an unlisted field out of view.
+
 A scanner that is not installed is a **SKIPPED** line in the report with an install hint —
 informational, never a finding, and never a reason to stop.
 
@@ -1049,7 +1062,9 @@ database was, whether it touched the network, how long it took, and how it ended
   had no offline database and exited before any analysis. Reachability stays **unknown**,
   as Phase 3 says. A language a later release adds is not covered by this list, so read the
   help of a new version before trusting it. Never `--serve`, which opens a local web
-  server. The wrapper enforces none of this; TODOS.md has the entry.
+  server. The wrapper refuses `--serve`, any `--call-analysis` value, `--experimental-call-analysis`,
+  `scan image` and any first word other than `scan` or a flag (so `fix`); the `--no-call-analysis`
+  flags above are what turn off analysis a language may run by default, and stay in the recipe.
 - **Never install a scanner from a command the repository provides** — a `Makefile`
   target, a setup script, a README instruction. Use what is on the machine, or record it
   as SKIPPED.

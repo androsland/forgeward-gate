@@ -55,9 +55,16 @@ MOCK_BIN="$TMP/mock-bin"; mkdir -p "$MOCK_BIN"
 cat > "$MOCK_BIN/gitleaks" <<'MOCK'
 #!/usr/bin/env bash
 set -uo pipefail
-log_opts=""; have_redact=0; have_config=0; have_ignore=0; have_stdout=0; target=""
+log_opts=""; have_redact=0; have_config=0; have_ignore=0; have_stdout=0; target=""; skip=0
 for arg in "$@"; do
-  target="$arg"
+  # forgeward-scan.sh appends its own space-separated flag pairs after the hook's argv,
+  # so the target is the last token that is neither a flag nor a flag's value.
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$arg" in
+    --config|--gitleaks-ignore-path|--report-format|--report-template|--report-path) skip=1; continue ;;
+    -*) ;;
+    *) target="$arg" ;;
+  esac
   case "$arg" in
     --log-opts=*) log_opts="${arg#*=}" ;;
     --redact) have_redact=1 ;;

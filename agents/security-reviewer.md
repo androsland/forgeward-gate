@@ -98,8 +98,11 @@ outside every cleanup this plugin performs, and outside the user's line of sight
 plaintext credential that lands there is exposed even if you never mention it in your
 report, and the only remedy left is rotation. So:
 
-- Run gitleaks with `--redact`, always. It keeps the rule id, file and line and drops
-  the value.
+- The wrapper adds `--redact` to every gitleaks scan, together with the bundled config, the
+  bundled ignore file and a report template that keeps only the rule id, file, line, commit,
+  entropy and fingerprint. `--redact` alone is not enough: it blanks `Secret` and `Match`,
+  but a `git` finding's `Message` is the commit message, printed whole, and a message that
+  quotes a key printed it (measured on gitleaks 8.30.1).
 - **Never quote a secret VALUE** — not in your report, not in your reasoning, not
   partially, not to check whether it "looks real". Report `file:line`, the rule id and
   the secret TYPE (`aws-access-token`, `private-key`). That is everything the user needs
@@ -145,24 +148,69 @@ report, and the only remedy left is rotation. So:
   `WordPress.Security.NonceVerification`, `WordPress.Security.ValidatedSanitizedInput`,
   `WordPress.Security.EscapeOutput`. If phpcs is present but the WordPress standard is
   not installed, say so and recommend `composer global require wp-coding-standards/wpcs`.
-- **Trivy**: `forgeward-scan.sh trivy fs --format json --scanners vuln,misconfig --exit-code 0 --quiet <ONE path>`
+- **Trivy**, in two calls. Never read trivy's table output or its unfiltered JSON.
+  Measured on trivy 0.74.0, a misconfiguration record quotes the code of the resource it
+  flags: a canary password in one Terraform resource appeared 10 times on stdout from
+  `trivy fs --scanners vuln,misconfig`. When a module failed to load, trivy's log printed
+  its source URL with a token in the username position in full. Both filters below exist
+  for that reason.
+  - Dependency vulnerabilities, offline:
+    ```bash
+    { forgeward-scan.sh trivy fs --config /dev/null --ignorefile /dev/null --disable-telemetry --skip-db-update --skip-java-db-update --offline-scan --skip-version-check --format json --scanners vuln --exit-code 0 --quiet .
+      echo "trivy rc=$?" >&2; } | jq -c '{targets: ([.Results[]?] | length)}, (.Results[]? | .Target as $t | .Vulnerabilities[]? | {Target: $t, VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Severity})'
+    echo "jq rc=$?"
+    ```
+    Read it the way the misconfiguration call below is read: no `targets` line means trivy
+    printed no report, and is a gap however quiet the run looked; `trivy rc` other than 0 is
+    a failed run. Offline because this is a whole-tree secondary check: current advisories for the changed
+    dependencies are supply-chain-reviewer's, which updates its own database. With no cached
+    database trivy refuses `--skip-db-update` on a first run: report a named gap, and never
+    retry online.
+  - Misconfiguration, as `trivy config` through the wrapper, which runs it inside `unshare -rn`
+    when that works:
+    ```bash
+    { "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}/scripts/forgeward-scan.sh" trivy config \
+        --config /dev/null --ignorefile /dev/null --disable-telemetry --skip-check-update --skip-version-check \
+        --format json . 2> >(awk '/^(forgeward-scan|unshare): /{print;next} /Falling back to embedded checks/{print "trivy: falling back to embedded checks";next} /Failed to load module/{if(match($0,/loc="[^"]*"/))print "module not loaded: " substr($0,RSTART+5,RLENGTH-6);next} /\t(ERROR|FATAL)\t/{n++} END{if(n)print n " other trivy error line(s) withheld"}' >&2)
+      echo "trivy rc=$?" >&2; } | jq -c '{targets: ([.Results[]?] | length)}, (.Results[]? | .Target as $t | .Misconfigurations[]? | {Target: $t, ID, Severity, Title, Resource: .CauseMetadata.Resource, StartLine: .CauseMetadata.StartLine, EndLine: .CauseMetadata.EndLine})'
+    echo "jq rc=$?"
+    ```
+    The `awk` filter passes the wrapper's and `unshare`'s own messages, a fixed line when trivy
+    fell back to its embedded checks, the file and line range of each module that did not load,
+    and a count of other error lines, and nothing else. A run with no `targets` line printed no
+    report, and is a gap. `trivy rc` other than 0 is a failed run, and so is a withheld error
+    count you cannot account for. A `module not loaded:` line names a module that was not
+    scanned. Where the wrapper refuses for lack of isolation (macOS, Git Bash, user namespaces
+    off), re-run with `--misconfig-scanners azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible`
+    (or a subset), review the `.tf` files by hand, and name that gap: Terraform module sources
+    are fetched from hosts the scanned repository names, and no trivy flag stops it.
   Note `-f/--format` selects the format and goes to stdout; trivy's `-o/--output` is a
   **filename** (`trivy -f json -o json .` writes a file called `json`), so the wrapper
   refuses it. Same for semgrep and gitleaks. Only grype and syft overload `-o`.
-  Covers vulnerable dependencies and IaC misconfig. `trivy fs` takes **one** path — pass
-  a second and it errors out rather than scanning it. The
-  `docker run --rm -v "$PWD":/scan aquasec/trivy fs /scan` fallback is fine when the
-  binary is absent — mount read-only (`:ro`) and keep the report on stdout.
+  `trivy fs` takes **one** path — pass a second and it errors out rather than scanning it.
+  With trivy absent the scanner is SKIPPED; no container fallback, because it bypasses the
+  wrapper.
   **`secret` is deliberately not in `--scanners`.** `trivy fs <dir>` is a filesystem walk,
   so its secret scanner reads untracked, gitignored files — a developer's local `.env` —
   and prints those values into your context. Gitleaks owns the secrets axis, scoped to the
-  commit range, below. Vuln and misconfig need the repo tree and do not emit secret values.
+  commit range, below.
 - **Gitleaks** for secrets — scan the **commit range**, never the filesystem:
-  `forgeward-scan.sh gitleaks git --log-opts="<base>...HEAD" --no-banner --redact -f json -r -`
+  ```bash
+  gd="$(git rev-parse --absolute-git-dir)"; case "$gd" in [A-Za-z]:*) gd="$(cygpath -u "$gd")" ;; esac
+  forgeward-scan.sh gitleaks git --log-opts="<BASE_SHA>..<HEAD_SHA>" --no-banner "$gd"
+  ```
   `git` mode scans the patches in that range, so untracked files are structurally out of
-  scope. `--redact` replaces every `Secret`/`Match` value with `REDACTED` while keeping
-  `RuleID`, `File`, `StartLine` and `Fingerprint` — everything you need to report and
-  rotate. `-r -` is stdout, not a file (the one dash-led value the wrapper allows).
+  scope. The range has **two dots**: `git log A...B` is the symmetric difference, so three
+  dots also lists base-only commits the branch does not contain. The source is the **git
+  directory**, not the work tree, because gitleaks loads a `.gitleaksignore` from the
+  directory it scans on top of the bundled ignore file, so the branch under review could
+  suppress its own findings (measured on 8.30.1: pointed at the git directory, the finding
+  came back); the wrapper refuses a `git` source that holds one. The wrapper adds the bundled
+  config, ignore file, `--redact` and report template, so stdout is a JSON array of rule id,
+  file, line, commit, entropy and fingerprint and nothing else. Exit 1 with records means
+  findings; exit 1 with no parseable array is a failed run.
+  **An inline `gitleaks:allow` comment still suppresses its line**, whatever the flags: read
+  the diff for one beside a credential-shaped line.
   **`--log-opts` carries a commit range and nothing else.** Its value is forwarded verbatim
   to `git log`, and the wrapper's refusal of output-file flags matches whole tokens, so it
   cannot see inside that value — `--log-opts="--output=x"` really does write `x`. The
@@ -179,8 +227,6 @@ report, and the only remedy left is rotation. So:
   hidden `detect` and `protect` subcommands, which are absent from `gitleaks --help` but
   still live in 8.30.1 and are the same filesystem walk under older names — verified
   reading an untracked `.env` via `detect --no-git --source .env`.
-  If you genuinely need working-tree state that is not yet committed, run **one invocation
-  per changed FILE**: `forgeward-scan.sh gitleaks dir <one-changed-file> --no-banner --redact -f json -r -`.
   A **committed** `.env` still fires, and should: it is tracked, it is in the diff, and it
   is a real finding. The line is tracked vs untracked, not the filename.
 

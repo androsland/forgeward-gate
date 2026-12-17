@@ -185,12 +185,21 @@ When invoked:
    **Known vulnerabilities (CVEs) in added or version-changed dependencies:**
    - Prefer a scanner that reads the lockfile without touching it, run through the
      wrapper so nothing lands in the repo:
-     `"${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}/scripts/forgeward-scan.sh" trivy fs --format json --scanners vuln --exit-code 0 --ignorefile /dev/null --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --skip-files '' --skip-dirs '' --ignore-policy '' --ignore-status '' --vex '' --ignore-unfixed=false --pkg-relationships unknown,root,workspace,direct,indirect --skip-db-update=false --include-dev-deps --timeout 90s -- '<ONE lockfile path>'`
+     `"${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}/scripts/forgeward-scan.sh" trivy fs --config /dev/null --format json --scanners vuln --exit-code 0 --ignorefile /dev/null --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --skip-files '' --skip-dirs '' --ignore-policy '' --ignore-status '' --vex '' --ignore-unfixed=false --pkg-relationships unknown,root,workspace,direct,indirect --skip-db-update=false --include-dev-deps --timeout 90s -- '<ONE lockfile path>'`
      `trivy fs` takes exactly **one** positional path — pass a second and it errors out
      instead of scanning it. Run it once per **lockfile** — not once per manifest. The
      rule below ("that path must name EXACT resolved versions") is why: a manifest exits
      `0` with no `Results` key, which is byte-for-byte the shape a skipped file produces,
      so naming the wrong kind of file here scans clean without scanning.
+     **`--config /dev/null` is load-bearing, and the wrapper appends it too.** trivy loads
+     `trivy.yaml` from the current directory, and the last `--config` wins. Measured on
+     trivy 0.74.0 with this exact invocation and no `--config`: a `trivy.yaml` `output:` key
+     wrote the report to a path outside the repo, exit 0, empty stdout, and no word from the
+     wrapper; with `format: template` the repository chose the contents as well. The wrapper
+     appends `--config /dev/null` as the last option rather than checking for the flag,
+     because a cuddled `-qcFILE` loads a config that no flag-matcher sees. With
+     `--format json`, exit 0 and an empty stdout means the report went somewhere else: a
+     gap, never a clean scan.
      **SINGLE quotes around that path, and the `--` before it, are both load-bearing —
      do not "fix" either into the more familiar shape.** The path comes out of the diff,
      which means a contributor chose it, and you are about to paste it into a shell
@@ -261,7 +270,11 @@ When invoked:
      coverage default**, and those two kinds are not interchangeable — the difference
      decides what you can look for in a diff, so keep them apart. Measured on trivy
      0.74.0, a repo can suppress findings **ten** ways across **two** surfaces — twenty
-     cells — and every one returns exit `0` with a report that parses. Most were measured
+     cells — and every one returns exit `0` with a report that parses. The config-file half
+     is closed outright: `--config /dev/null`, in the invocation and appended again by the
+     wrapper, means `trivy.yaml` is never loaded, so none of its keys below reaches the scan.
+     The per-flag overrides stay load-bearing for the `TRIVY_*` environment half, and
+     `--ignorefile /dev/null` neutralises `.trivyignore`. Most were measured
      against a `package-lock.json` carrying ten advisories; the two found in round 8 and
      the one found in round 9 needed richer fixtures, noted where they appear. The
      eleventh flag, `--include-dev-deps`, closes something that is not a suppression
@@ -543,14 +556,16 @@ When invoked:
      than rounding. They are not thresholds, and nothing should assert on them.
      Verbosity decides whether any of the *suppression* is visible: at `--quiet` trivy
      writes **zero bytes** of stderr in every case above, while at the default it at
-     least logs `INFO Loaded file_path="trivy.yaml"` and an `INFO Number of
+     least logs (when a `trivy.yaml` is loaded, which `--config /dev/null` prevents)
+     `INFO Loaded file_path="trivy.yaml"` and an `INFO Number of
      language-specific files num=N` that goes to `num=0` on a skip. `.trivyignore` is
      logged at neither — only at `--debug`.
      Flags reduce the surface; they do not retire the question. **Also check the
      filesystem**: before trusting a clean trivy report, look for `.trivyignore` and
      `trivy.yaml` in the directory the scan runs from and at the repo root, and treat
      either as part of the surface you are auditing, exactly as check 4 below does for
-     `osv-scanner.toml`. **This check names the two FILES on purpose, and must never be
+     `osv-scanner.toml`. A `trivy.yaml` does not reach this scan, so its presence is a
+     fact about the repository to name in the report, not a live suppression of this run. **This check names the two FILES on purpose, and must never be
      turned into a list of keys to grep for.** Every config-surface vector above lives
      inside one of those two files, so a file-keyed check already covers the next
      **config-surface** vector before anyone finds it, while a key-keyed one goes stale
@@ -595,8 +610,11 @@ When invoked:
      for the reason under "Coverage comes from stderr" below. The bare `--format json`
      form still works in v2 despite the CLI restructure.)
      **Never** `npm audit fix`, `npm install`, or anything else that
-     resolves or writes — `npm audit` itself is acceptable only where a lockfile is
-     already committed, since it reads that lockfile rather than creating one.
+     resolves or writes. Never run a package manager's own audit (`npm audit`,
+     `yarn audit`, `pnpm audit`, `composer audit`) either: it loads the project's own
+     configuration, and a project `.npmrc` can redirect the registry and expand
+     environment tokens into the request. osv-scanner and trivy are the only CVE sources;
+     with neither installed, state the gap.
    - **Read osv-scanner's output by `source.path`, never by counting `results[]`.**
      The two do not have the same cardinality: two manifests came back as **three**
      entries, because a file whose transitive dependencies osv resolves gets a second
@@ -803,7 +821,7 @@ Open with exactly one line naming the scope and the CVE tooling you actually had
 
 `SUPPLY-CHAIN SCOPE: typosquatting, licensing, CVEs, install scripts, lockfile integrity — CVE scanner: trivy`
 
-substituting `osv-scanner`, `npm audit`, or `none (checked by hand)` for the scanner as
+substituting `osv-scanner` or `none (checked by hand)` for the scanner as
 the case may be — or, on a diff that changes no manifest at all and so passes at step 1
 before any scanner is looked for, `not probed (no manifest in this diff)` — or, when
 `supply-chain.advisories` is not among your coverage IDs,
