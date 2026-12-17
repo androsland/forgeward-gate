@@ -515,8 +515,10 @@ replaces it on a re-install, and leaves every other byte of the file alone. It w
 into `.husky/_/` (Husky regenerates it) or `.husky/pre-push` (tracked: it would publish your
 machine-specific enforcer path to every clone). The block buffers the push's stdin, runs the
 enforcer on it, and on a pass replays the same bytes to the repo's own `.husky/pre-push`, so
-`git lfs pre-push "$@"` and the like still see the push. To remove it, delete the lines between
-the markers.
+`git lfs pre-push "$@"` and the like still see the push (unless later `init.sh` code reads
+stdin itself, which would consume it with or without forgeward). To remove it, delete the lines
+between the markers. Everything between the two marker lines is treated as forgeward's and
+replaced on a re-install, so do not put those exact lines in `init.sh` for any other purpose.
 
 - `HUSKY=0` does **not** disable it: Husky sources `init.sh` before it checks `HUSKY`, so the
   enforcer still runs. That is stronger than the plain hook and visibly different from it.
@@ -534,11 +536,14 @@ the markers.
   regenerates it); nothing is written into `.husky/_`. So is any hook directory holding a file
   named `h` that cannot be hashed (no `sha256sum` or `shasum`, or unreadable), since it may be
   Husky's.
-- `GIT_CONFIG` set in the installer's environment is refused before anything is written: it
-  redirects `git config`, so the opt-in would land in that file instead of the repo's.
-- After opting in, the installer reads `forgeward.gate` back. If another scope overrides it (a
-  worktree config, `GIT_CONFIG_*` in the environment) it exits 1 saying the block is installed
-  but nothing enforces here.
+- `GIT_CONFIG` set in the installer's environment, even empty, is refused before anything is
+  written: it redirects `git config`, so the opt-in would land in that file instead of the repo's.
+- A `.husky/_` reached through a symlink is refused: git runs the hook by the link's path, so `h`
+  looks for the repo's `pre-push` beside the link, while git reports the target's path to the
+  installer. A symlinked `.husky` as a whole is fine.
+- After opting in, the installer reads `forgeward.gate` back, ignoring this process's own `git -c`
+  and `GIT_CONFIG_COUNT` overrides. If another scope overrides it (a worktree config) it exits 1
+  saying the block is installed but nothing enforces here.
 - `git push --no-verify` skips it, as for any pre-push hook.
 
 **MUST NOT FIRE ON:** a Husky repo without `forgeward.gate=enabled` (the block is a no-op: no
@@ -552,7 +557,9 @@ framework (refused, with a note that the manager may regenerate the hook and tha
 enforcer line does not belong in its tracked config); a push from an environment whose `HOME`
 or `XDG_CONFIG_HOME` resolves to a different `init.sh` than the installer's (a GUI client, `sudo`,
 another user of a shared clone): `h` sources that other file, the opt-in stays set, and nothing
-enforces there; and `git push --no-verify`.
+enforces there; a push whose own environment redirects `forgeward.gate` (`GIT_CONFIG`,
+`GIT_CONFIG_COUNT`, `git -c`), which the block and the enforcer both honour, as the plain hook
+does; and `git push --no-verify`.
 
 Turn it back **off** for a repo (leaves any shared hook in place; just no-ops there):
 

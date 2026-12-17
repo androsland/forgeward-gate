@@ -22,11 +22,13 @@
   with a missing or modified `pre-push` stub is refused; the stub is compared byte for byte.
   `init.sh` is published with a no-replace hard link when it did not exist, so a file that
   appears mid-install is never replaced. After opting in the installer reads `forgeward.gate`
-  back and exits 1 when another config scope overrides it, and refuses outright when
-  `GIT_CONFIG` is set. A symlink chain through names ending in a newline is followed intact, and
-  the kernel, not the installer's own resolution, decides whether it dangles. An `h` that cannot
-  be hashed is refused rather than read as "not Husky's", and a directory appearing at `init.sh`
-  mid-install is refused with nothing left inside it.
+  back, ignoring its own command-scope overrides, and exits 1 when another config scope
+  overrides it; it refuses outright when `GIT_CONFIG` is set, even empty. A symlink chain through
+  names ending in a newline is followed intact, and the kernel, not the installer's own
+  resolution, decides whether it dangles. An `h` that cannot be hashed is refused rather than
+  read as "not Husky's", a directory appearing at `init.sh` mid-install is refused with nothing
+  left inside it, and a `.husky/_` reached through a symlink is refused because git runs the hook
+  by the link's path while reporting the target's.
 - If the enforcer path baked into that block is gone, the push fails with one message naming
   the installer instead of a bare 127.
 

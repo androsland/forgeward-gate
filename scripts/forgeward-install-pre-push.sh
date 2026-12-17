@@ -74,7 +74,8 @@ else
   sha256_of() { return 1; }
 fi
 
-husky_dir="$(dirname "$hook")"
+# `${hook%/*}`, not dirname: command substitution would drop a trailing newline from the directory.
+husky_dir="${hook%/*}"
 husky_h="$husky_dir/h"
 h_present=0; h_sha=""; h_known=0
 if [ -f "$husky_h" ]; then
@@ -211,7 +212,8 @@ refuse_init() { # refuse_init <line>...: explain, and leave the repo not opted i
 if [ "$is_husky" = 1 ]; then
   # GIT_CONFIG redirects every `git config` read and write to that file, so the opt-in and its
   # read-back below would agree with each other while the repo's own config stayed unchanged.
-  if [ -n "${GIT_CONFIG-}" ]; then
+  # Presence, not content: git treats an empty GIT_CONFIG as a file name too.
+  if [ "${GIT_CONFIG+x}" = x ]; then
     echo "GIT_CONFIG is set, so 'git config' would opt in that file instead of this repo's config:" >&2
     echo "  GIT_CONFIG=$GIT_CONFIG" >&2
     echo "Unset it and re-run." >&2
@@ -225,8 +227,27 @@ if [ "$is_husky" = 1 ]; then
     echo "Nothing was written (the repo was not opted in)." >&2
     exit 1
   fi
+  # git reports the hook path with symlinks resolved but runs the hook by the configured path,
+  # and h looks for the repo script beside THAT path's parent. Through a symlinked hook
+  # directory the two parents differ, and the check below would look in the wrong place.
+  if [ -n "$hooks_path_cfg" ]; then
+    lex="$hooks_path_cfg"
+    case "$lex" in
+      "~/"*) lex="$HOME/${lex#\~/}" ;;
+      /*) ;;
+      *) lex="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)/$lex" ;;
+    esac
+    while [ "${lex%/}" != "$lex" ]; do lex="${lex%/}"; done
+    if [ ! "${lex%/*}" -ef "${husky_dir%/*}" ]; then
+      echo "The Husky hook directory is reached through a symlink, so Husky looks for the repo's" >&2
+      echo "pre-push beside the link while this installer can only check beside its target:" >&2
+      echo "  $lex -> $husky_dir" >&2
+      echo "Nothing was written (the repo was not opted in)." >&2
+      exit 1
+    fi
+  fi
   # Mirrors h's own `s`: h exits before it sources init.sh when this file is absent.
-  husky_repo_script="$(dirname "$(dirname "$hook")")/pre-push"
+  husky_repo_script="${husky_dir%/*}/pre-push"
   if [ ! -f "$husky_repo_script" ]; then
     echo "This repo has no Husky pre-push script:" >&2
     echo "  $husky_repo_script" >&2
@@ -351,13 +372,16 @@ if [ "$is_husky" = 1 ]; then
   fi
 
   # Opt in only AFTER the block is in place, as on the plain path. The value is read back
-  # because another config scope can override the write and leave the block inert.
+  # because another config scope can override the write and leave the block inert; the
+  # command-scope overrides (`git -c`, GIT_CONFIG_COUNT) are dropped for the read, because they
+  # apply to this process only and an ordinary push will not see them.
   gate_ok=1
   git -C "$repo" config forgeward.gate enabled || gate_ok=0
-  gate_val="$(git -C "$repo" config --get forgeward.gate 2>/dev/null || true)"
+  gate_val="$(env -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS \
+    git -C "$repo" config --get forgeward.gate 2>/dev/null || true)"
   if [ "$gate_ok" = 0 ] || [ "$gate_val" != enabled ]; then
     echo "The forgeward block is installed, but forgeward.gate reads '$gate_val' in this repo" >&2
-    echo "(another scope overrides it, e.g. a worktree config or GIT_CONFIG_* in this environment)," >&2
+    echo "(another scope overrides it, e.g. a worktree config)," >&2
     echo "so nothing enforces here." >&2
     exit 1
   fi

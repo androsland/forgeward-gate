@@ -504,8 +504,11 @@ hs_new() { # hs_new <name>: Husky v9 layout + bare remote; sets HR HB HHOME HXDG
   HR="$d/repo"; HB="$d/remote.git"; HHOME="$d/home"; HXDG="$d/xdg"
   HINIT="$HXDG/husky/init.sh"; SENT="$d/sentinel"
   mkdir -p "$HR" "$HHOME" "$HXDG"
-  git init -q "$HR"; git init -q --bare "$HB"
+  # Every git call in the fixture runs under the sandboxed HOME, so a real global
+  # core.hooksPath or forgeward.gate cannot run or decide anything here.
   (
+    export HOME="$HHOME" XDG_CONFIG_HOME="$HXDG"
+    git init -q "$HR"; git init -q --bare "$HB"
     cd "$HR" || exit 1
     git config user.email t@t.t; git config user.name t; git config commit.gpgsign false
     echo base > base.txt; git add -A; git commit -qm base; git branch -M main
@@ -519,10 +522,10 @@ hs_new() { # hs_new <name>: Husky v9 layout + bare remote; sets HR HB HHOME HXDG
   )
 }
 hs_branch() { # hs_branch <branch> [marker]: a commit on <branch>; sets HSHA
-  ( cd "$HR" || exit 1
+  ( export HOME="$HHOME" XDG_CONFIG_HOME="$HXDG"
+    cd "$HR" || exit 1
     git checkout -qb "$1" main; echo "$1" > "$1.txt"; git add -A; git commit -qm "$1"
     if [ "${2:-}" = marker ]; then
-      export HOME="$HHOME" XDG_CONFIG_HOME="$HXDG"
       write_marker main "privacy,compliance,security" >/dev/null
     fi )
   HSHA="$(git -C "$HR" rev-parse "$1")"
@@ -648,14 +651,15 @@ OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
 
 # H11: PRE-FIX CONTROL. A tracked foreign hook outside Husky: refused and untouched, and the
 # installer must not advise committing a machine-specific path into it.
-hs_new h11; H11R="$TMP/hs-h11/plain"; git init -q "$H11R"
-( cd "$H11R" && git config user.email t@t.t && git config user.name t && git config commit.gpgsign false \
+hs_new h11; H11R="$TMP/hs-h11/plain"
+( export HOME="$HHOME" XDG_CONFIG_HOME="$HXDG"; git init -q "$H11R" && cd "$H11R" \
+  && git config user.email t@t.t && git config user.name t && git config commit.gpgsign false \
   && mkdir .githooks && printf '#!/bin/sh\necho mine\n' > .githooks/pre-push && chmod +x .githooks/pre-push \
   && git add -A && git commit -qm hooks && git config core.hooksPath .githooks )
 H11BEFORE="$(git hash-object "$H11R/.githooks/pre-push")"
 OUT="$(hs "$INSTALL" "$H11R" 2>&1)"; RC=$?
 { [ "$RC" = 1 ] && [ "$H11BEFORE" = "$(git hash-object "$H11R/.githooks/pre-push")" ] \
-  && [ -z "$(git -C "$H11R" config --get forgeward.gate 2>/dev/null || true)" ] \
+  && [ -z "$(env -u GIT_CONFIG git -C "$H11R" config --local --get forgeward.gate 2>/dev/null || true)" ] \
   && hs_has "$OUT" 'Left it untouched' && hs_has "$OUT" 'tracked' && ! hs_has "$OUT" '|| exit 1'; } \
   && ok "H11: tracked foreign hook -> refused, untouched, not opted in, says tracked and gives no add-a-line advice" \
   || nok "H11: tracked foreign hook" "rc=$RC out=$OUT"
@@ -1020,6 +1024,55 @@ OUT="$(hs env GIT_CONFIG="$TMP/hs-h31/alt" "$INSTALL" "$HR" 2>&1)"; RC=$?
   && hs_unset_gate && [ ! -e "$HINIT" ] && [ ! -e "$TMP/hs-h31/alt" ]; } \
   && ok "H31: GIT_CONFIG set -> refused before writing, the repo is not opted in" \
   || nok "H31: GIT_CONFIG" "rc=$RC out=$OUT"
+
+# H31b: PRE-FIX CONTROL (fails on 83eb216, which tested for a non-empty GIT_CONFIG and so rewrote the shared
+# init.sh before the empty-named config file failed the write). An existing foreign init.sh keeps its bytes.
+hs_new h31b; mkdir -p "$HXDG/husky"; printf 'export KEEP=1\n' > "$HINIT"
+OUT="$(hs env GIT_CONFIG= "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'GIT_CONFIG is set' && [ "$(cat "$HINIT")" = 'export KEEP=1' ] \
+  && [ "$(wc -c < "$HINIT" | tr -d ' ')" = 14 ] && hs_unset_gate; } \
+  && ok "H31b: GIT_CONFIG set but empty -> refused, the existing init.sh byte-identical" \
+  || nok "H31b: empty GIT_CONFIG" "rc=$RC out=$OUT"
+
+# H24b: PRE-FIX CONTROL (fails on 83eb216: a command-scope GIT_CONFIG_COUNT override satisfied the read-back,
+# while every ordinary push sees the worktree config's `disabled`).
+hs_new h24b
+git -C "$HR" config extensions.worktreeConfig true
+git -C "$HR" config --worktree forgeward.gate disabled
+OUT="$(hs env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=forgeward.gate GIT_CONFIG_VALUE_0=enabled "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" "forgeward.gate reads 'disabled'" && ! hs_has "$OUT" 'enabled through Husky'; } \
+  && ok "H24b: a GIT_CONFIG_COUNT override hiding a disabled worktree gate -> exit 1, no success banner" \
+  || nok "H24b: command-scope override" "rc=$RC out=$OUT"
+
+# H26c: PRE-FIX CONTROL (fails on 83eb216: dirname dropped the hooks directory's trailing LF, so the probe looked
+# for h in the wrong directory and the missing stub fell to the plain path).
+hs_new h26c; mv "$HR/.husky/_" "$HR/.husky/"$'_\n'; rm -f "$HR/.husky/"$'_\n/pre-push'
+git -C "$HR" config core.hooksPath .husky/$'_\n'
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'no pre-push stub' && [ ! -e "$HR/.husky/"$'_\n/pre-push' ] \
+  && [ ! -e "$HR/.husky/_/pre-push" ] && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H26c: newline-ending Husky hook dir with no stub -> refused, nothing written" \
+  || nok "H26c: newline hooks dir" "rc=$RC out=$OUT"
+
+# H32: PRE-FIX CONTROL (fails on 83eb216: git reports the hook path with symlinks resolved, so the installer found
+# the shared directory's pre-push and reported success, while git runs .husky/_/pre-push and h looks for the
+# repo's own .husky/pre-push, which is absent, and exits before init.sh).
+hs_new h32; H32S="$TMP/hs-h32/shared"; mkdir -p "$H32S"
+mv "$HR/.husky/_" "$H32S/_"; ln -s "$H32S/_" "$HR/.husky/_"
+mv "$HR/.husky/pre-push" "$H32S/pre-push"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'reached through a symlink' && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H32: symlinked .husky/_ whose target's parent holds the pre-push -> refused, not opted in" \
+  || nok "H32: symlinked hooks dir" "rc=$RC out=$OUT"
+
+# H32b: MUST-NOT-FIRE CONTROL (green on 83eb216 too): a symlinked .husky (not _) keeps both parents in one place,
+# so the install goes ahead.
+hs_new h32b; H32BS="$TMP/hs-h32b/shared"; mkdir -p "$H32BS"
+mv "$HR/.husky" "$H32BS/.husky"; ln -s "$H32BS/.husky" "$HR/.husky"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 0 ] && hs_has "$OUT" 'enabled through Husky' && grep -qxF '# >>> forgeward pre-push enforcement >>>' "$HINIT"; } \
+  && ok "H32b: symlinked .husky directory -> installs as usual" \
+  || nok "H32b: symlinked .husky" "rc=$RC out=$OUT"
 
 # P28/P29: real-engine positive and negative controls when Gitleaks is installed. This
 # is intentionally optional because Gitleaks remains a user-machine optional dependency;
