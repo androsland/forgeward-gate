@@ -2233,7 +2233,12 @@ p8s_refused() {
 # caller's own `--config` / cuddled `-c` stay in front of it, where pflag's last-wins rule
 # discards them. A matcher looking for `-c`/`--config` tokens would miss `-qcevil.yaml`.
 trv_bad=""
-_p8s_safe="azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible"
+# Read from the script, never typed here: a copy would keep passing after the script's
+# list changed (CLAUDE.md, "An assertion that pins another file's output").
+_p8s_safe="$(sed -n 's/^_FW_MS_SAFE="\([^"]*\)"$/\1/p' "$SCAN")"
+case ",$_p8s_safe," in
+  ,,|*,terraform,*) trv_bad="$trv_bad [the safe misconfiguration-scanner list read from the script is empty or holds terraform: '$_p8s_safe']" ;;
+esac
 _p8s_ms="--misconfig-scanners|$_p8s_safe"
 p8s_run trivy fs -q --format json -- some/path
 [ "$P8S_RC" = 0 ] && [ "$(p8s_argv)" = "fs|-q|--format|json|--config|/dev/null|$_p8s_ms|--|some/path" ] \
@@ -2257,6 +2262,19 @@ p8s_run trivy --version
 [ -z "$trv_bad" ] \
   && ok "forgeward-scan trivy: --config /dev/null is injected before the first '--' or last (after a caller's -qc<file> and --config), image/plugin/flag-led/empty are refused with the allow-list, version is untouched" \
   || nok "forgeward-scan trivy arm (stub)" "$trv_bad"
+
+# The two prompts that tell a reviewer which list to pass where the namespace is missing
+# carry the script's list, whole. The closing backtick is in the needle because a list
+# the script shortened from the end would otherwise still match as a prefix.
+trl_bad=""
+[ -n "$_p8s_safe" ] || trl_bad="$trl_bad [no list read from $SCAN]"
+for _f in agents/security-reviewer.md skills/audit/SKILL.md; do
+  grep -qF -- "--misconfig-scanners $_p8s_safe\`" "$PLUGIN/$_f" \
+    || trl_bad="$trl_bad [$_f does not carry --misconfig-scanners with the script's list]"
+done
+[ -z "$trl_bad" ] \
+  && ok "forgeward-scan trivy: security-reviewer and the audit skill name the same safe misconfiguration-scanner list the wrapper appends" \
+  || nok "forgeward-scan trivy safe list in the prompts" "$trl_bad"
 
 # P8s (misconfig): config / conf / fs with the misconfig scanner run in a private network
 # namespace. Skipped where `unshare -rn true` fails, as P8q is; the no-namespace branch is
@@ -2297,7 +2315,7 @@ fi
 P8S_PATH="$P8S/nounshare:$PATH"
 p8s_run trivy config .
 p8s_refused "Terraform module sources are fetched from hosts the scanned repository chooses" \
-  && case "$P8S_OUT" in *"--misconfig-scanners azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible"*) true ;; *) false ;; esac \
+  && case "$P8S_OUT" in *"--misconfig-scanners $_p8s_safe"*) true ;; *) false ;; esac \
   || trn_bad="$trn_bad [no unshare + no --misconfig-scanners: not refused with the explanation, rc=$P8S_RC ran=$P8S_RAN]"
 p8s_run trivy config --misconfig-scanners dockerfile,helm .
 [ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ] || trn_bad="$trn_bad [no unshare + dockerfile,helm: refused, rc=$P8S_RC]"

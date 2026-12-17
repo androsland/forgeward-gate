@@ -90,8 +90,9 @@ a module URL's userinfo token. `/forgeward:audit` had closed each of these in pr
   message; P8v and P8w run the real trivy and gitleaks, each beside a control that bypasses
   the wrapper and shows the write or the leak still reproduces; P8v also applies the list the
   wrapper appends, derived from a stub run, beside `--security-checks config` and shows trivy
-  leaves `main.tf` out (control: without it, `main.tf` is scanned); P8x runs the security
-  reviewer's three commands exactly as the rubric prints them.
+  leaves `main.tf` out (control: without it, `main.tf` is scanned); P8s reads that list
+  from the script and requires `security-reviewer` and the audit skill to carry it whole;
+  P8x runs the security reviewer's three commands exactly as the rubric prints them.
 - **The byte-identity tests compare engines on today's rubric files.** A plan records each
   rubric's sha256, so `AutoByteIdentity` running the 0.43.0 and 0.44.0 engines on their own
   commits' rubrics failed on this rubric edit, which is not an engine difference. Reuse still

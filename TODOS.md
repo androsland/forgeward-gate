@@ -3258,7 +3258,11 @@ shipped on its own branch instead.
   `DECISIONS.md`, "the branch under review configured the gate's own scanners". Filed from
   this work, under `## Reviewers`: trivy's default secret scanner, `supply-chain-reviewer`'s
   missing `--offline-scan`, osv-scanner's `osv-scanner.toml`, and the two unverified paths
-  (zizmor, native Windows trivy).
+  (zizmor, native Windows trivy). The retired P1 also asked whether the wrapper's `snap`
+  should see ignored paths. Not decided here: `--config /dev/null` removes the `output:`
+  write that raised it, and an ignored write is the guard's standing non-goal, which
+  "A self-matching `.gitignore` inside the tree hides itself" under `## Reviewers`
+  already tracks.
 
 - **Codex's live spawn catalog may not offer the pinned reviewer model.**
   (Raised 2026-11-17, addressed on `fix/codex-reviewer-resolution`, 2026-12-14.)
