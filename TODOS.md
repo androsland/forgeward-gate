@@ -483,13 +483,15 @@ preferring to delete a weightless detail rather than correct it.
   matched to a version by hand. The first group of Husky refusals repeats `refuse_init`'s
   closing text inline, with slightly different wording, because `refuse_init` is defined
   after them. `resolve_link`'s 40-hop limit is a bare literal repeated in its refusal
-  message. Four refusal arms have no test: the installer's `cp -p` snapshot and `mktemp`
+  message. Five refusal arms have no test: the installer's `cp -p` snapshot and `mktemp`
   failures on an unreadable or unwritable `init.sh`, the symlink chain longer than 40
-  links, and the emitted block's two push-time arms ("could not create a temp file to
-  buffer the push" and "could not buffer the push"). **What would settle it:** a version
-  comment per digest, one refusal helper defined before first use, a named hop limit, and
-  one case per untested arm asserting its message (and, at install time, that the repo is
-  left not opted in). (source: forgeward gate on feat/husky-pre-push, two runs,
+  links, the `have_sha=0` case (no `sha256sum` or `shasum` on PATH), and the emitted
+  block's two push-time arms ("could not create a temp file to buffer the push" and
+  "could not buffer the push"). The Husky branch is also about 300 lines of top-level
+  code, so the init-file rewrite cannot be tested on its own. **What would settle it:** a
+  version comment per digest, one refusal helper defined before first use, a named hop
+  limit, one case per untested arm asserting its message (and, at install time, that the
+  repo is left not opted in), and optionally the rewrite extracted into a function. (source: forgeward gate on feat/husky-pre-push, two runs,
   maintainability and testing, Low, 2026-12-17) **Priority:** P3
 
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
@@ -3023,6 +3025,12 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Docs hygiene
 
+- **`.github/workflows/shellcheck.yml`'s header undercounts the inline suppressions.** It says
+  there are five suppression sites in `scripts/`; `grep -n 'shellcheck disable' scripts/*.sh`
+  finds eight at 0.46.0 (two SC2016 awk programs in `forgeward-workspace-guard.sh` predate
+  this, and 0.46.0 adds an SC2094 in `forgeward-install-pre-push.sh`). **What would settle
+  it:** replace the count with the grep that produces it, or drop the number.
+  (source: shellcheck fix on feat/husky-pre-push, 2026-12-17) **Priority:** P3
 - **Nothing expires an entry, so the open half needs a periodic triage or it silently
   becomes a mix of live work and history.** Raised 2026-08-14 when the open half was ~70KB
   and untriaged; the first triage ran at 0.12.0 (2026-08-16), closing seven entries that

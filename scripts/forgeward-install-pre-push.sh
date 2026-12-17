@@ -233,7 +233,7 @@ if [ "$is_husky" = 1 ]; then
   if [ -n "$hooks_path_cfg" ]; then
     lex="$hooks_path_cfg"
     case "$lex" in
-      "~/"*) lex="$HOME/${lex#\~/}" ;;
+      \~/*) lex="$HOME/${lex#\~/}" ;;
       /*) ;;
       *) lex="$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)/$lex" ;;
     esac
@@ -293,6 +293,7 @@ if [ "$is_husky" = 1 ]; then
     snap="$(mktemp "$destdir/.init.sh.forgeward.XXXXXX")"
     cp -p "$dest" "$snap" || refuse_init "Could not snapshot the Husky init file:" "  $dest"
     # bash `read` cannot carry a NUL byte through, so rewriting would silently lose it.
+    # shellcheck disable=SC2094  # both uses only READ the snapshot: cmp compares it with its NUL-stripped copy
     if ! tr -d '\000' < "$snap" | cmp -s - "$snap"; then
       refuse_init "Husky init file contains a NUL byte, which this installer cannot preserve:" "  $dest"
     fi
