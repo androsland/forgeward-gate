@@ -503,8 +503,12 @@ baked into the installed hook).
 Husky v9 points `core.hooksPath` at `.husky/_/`, a generated, gitignored directory whose
 `pre-push` is a small stub that sources `h`, which sources **your per-user** init file
 (`${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh`) and then runs the repo's tracked
-`.husky/pre-push`. The installer recognises the stub by its bytes (not by the `core.hooksPath`
-string) and chains through that init file: it writes one delimited block between
+`.husky/pre-push`. The installer supports Husky **9.1.1 through 9.1.7**: it recognises the stub by its bytes
+(not by the `core.hooksPath` string) and pins the `h` beside it by sha256, accepting exactly the
+three `h` files those versions ship. An `h` it does not know is refused and its digest is
+named (a newer Husky needs a forgeward update). Husky 9.1.0 writes a different stub beside
+9.1.1's `h` and is refused with advice to upgrade; 9.0.11 writes that stub beside an `h` of its
+own and falls to the foreign-hook refusal (older 9.0.x releases were not checked). It then chains through that init file: it writes one delimited block between
 `# >>> forgeward pre-push enforcement >>>` and `# <<< forgeward pre-push enforcement <<<`,
 places it **first** in the file (so no earlier line, such as a `return 0`, can skip it),
 replaces it on a re-install, and leaves every other byte of the file alone. It writes nothing
@@ -526,6 +530,11 @@ the markers.
   (after following symlinks; a symlink is kept and its target is rewritten), is a dangling
   symlink, holds a NUL byte, or its path is relative, and when the stub is not executable
   (`npm install` regenerates it).
+- A Husky hook directory whose `pre-push` stub is missing or modified is refused too (`npm install`
+  regenerates it); nothing is written into `.husky/_`.
+- After opting in, the installer reads `forgeward.gate` back. If another scope overrides it (a
+  worktree config, `GIT_CONFIG_*` in the environment) it exits 1 saying the block is installed
+  but nothing enforces here.
 - `git push --no-verify` skips it, as for any pre-push hook.
 
 **MUST NOT FIRE ON:** a Husky repo without `forgeward.gate=enabled` (the block is a no-op: no

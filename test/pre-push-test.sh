@@ -464,6 +464,7 @@ FOREIGN_AFTER="$(git hash-object "$RF/.git/hooks/pre-push")"
 # byte-for-byte; the hash is a trust check, because a drifted copy would make every case
 # below assert against a Husky that does not exist.
 HUSKY_H="$TMP/husky-h"
+HUSKY_H_911="$TMP/husky-h-911"; HUSKY_H_912="$TMP/husky-h-912"
 cat > "$HUSKY_H" <<'HUSKY_H_EOF'
 #!/usr/bin/env sh
 [ "$HUSKY" = "2" ] && set -x
@@ -630,7 +631,7 @@ OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
 # H9: PRE-FIX CONTROL (same caveat as H8: fails on the message). A stub whose h does not source init.sh.
 hs_new h9; printf '#!/usr/bin/env sh\nsh -e "$s" "$@"\n' > "$HR/.husky/_/h"
 OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
-{ [ "$RC" = 1 ] && hs_has "$OUT" 'does not source init.sh' && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'pins h by digest' && hs_has "$OUT" "$(sha256sum < "$HR/.husky/_/h" | cut -d' ' -f1)" && hs_unset_gate && [ ! -e "$HINIT" ]; } \
   && ok "H9: Husky h without the init.sh lines -> refused, not opted in, init.sh not created" \
   || nok "H9: h lacks init.sh" "rc=$RC out=$OUT"
 
@@ -744,7 +745,7 @@ OUT="$( cd "$TMP/hs-h18/cwd" && env HOME="$HHOME" XDG_CONFIG_HOME=rel-xdg "$INST
 # H19: FAILS ON f9d001b (substring match accepted commented-out copies of the three lines).
 hs_new h19; sed 's/^/# /' "$HUSKY_H" > "$HR/.husky/_/h"
 OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
-{ [ "$RC" = 1 ] && hs_has "$OUT" 'does not source init.sh' && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'pins h by digest' && hs_has "$OUT" "$(sha256sum < "$HR/.husky/_/h" | cut -d' ' -f1)" && hs_unset_gate && [ ! -e "$HINIT" ]; } \
   && ok "H19: Husky h with the three lines only in comments -> refused, not opted in, init.sh not created" \
   || nok "H19: commented h" "rc=$RC out=$OUT"
 
@@ -768,6 +769,191 @@ hs_push c TMPDIR="$TMP/hs-h20/tmp"
   && [ "$RC" = 0 ] && cmp -s "$SENT" "$TMP/h20-expected"; } \
   && ok "H20: block below set -eC -> ungated push refused with PUSH BLOCKED, no buffer leaked, gated push passes the exact ref line" \
   || nok "H20: block under set -eC" "rc1=$H20RC out1=$H20OUT left=$H20LEFT rc2=$RC out2=$OUT"
+
+# H0b/H0c: the 9.1.1 and 9.1.2 `h` files, byte-exact and WITHOUT a final LF (9.1.7's has one). A heredoc
+# adds the LF, so each is written raw and then trimmed through printf; the hash is the trust check.
+cat > "$HUSKY_H_911.raw" <<'HUSKY_H_911_EOF'
+#!/usr/bin/env sh
+# shellcheck disable=SC1090
+[ "$HUSKY" = "2" ] && set -x
+n=$(basename "$0")
+s=$(dirname "$(dirname "$0")")/$n
+
+[ ! -f "$s" ] && exit 0
+
+if [ -f "$HOME/.huskyrc" ]; then
+	echo "husky - '~/.huskyrc' is DEPRECATED, please move your code to ~/.config/husky/init.sh"
+fi
+i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"
+[ -f "$i" ] && . "$i"
+
+[ "${HUSKY-}" = "0" ] && exit 0
+
+c=0
+h() {
+	[ $c = 0 ] && return
+	[ $c != 0 ] && echo "husky - $n script failed (code $c)"
+	[ $c = 127 ] && echo "husky - command not found in PATH=$PATH"
+	exit 1
+}
+trap 'c=$?; h' EXIT
+set -e
+PATH=node_modules/.bin:$PATH
+. "$s"
+HUSKY_H_911_EOF
+printf '%s' "$(cat "$HUSKY_H_911.raw")" > "$HUSKY_H_911"
+cat > "$HUSKY_H_912.raw" <<'HUSKY_H_912_EOF'
+#!/usr/bin/env sh
+[ "$HUSKY" = "2" ] && set -x
+n=$(basename "$0")
+s=$(dirname "$(dirname "$0")")/$n
+
+[ ! -f "$s" ] && exit 0
+
+if [ -f "$HOME/.huskyrc" ]; then
+	echo "husky - '~/.huskyrc' is DEPRECATED, please move your code to ~/.config/husky/init.sh"
+fi
+i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"
+[ -f "$i" ] && . "$i"
+
+[ "${HUSKY-}" = "0" ] && exit 0
+
+export PATH=node_modules/.bin:$PATH
+sh -e "$s" "$@"
+c=$?
+
+[ $c != 0 ] && echo "husky - $n script failed (code $c)"
+[ $c = 127 ] && echo "husky - command not found in PATH=$PATH"
+exit $c
+HUSKY_H_912_EOF
+printf '%s' "$(cat "$HUSKY_H_912.raw")" > "$HUSKY_H_912"
+for hv in 911:c029a943acea5d6e2ddbaa271a1fb22c2da55d56b5c6fb59ca804ac9a4018708 \
+          912:ae3413a8fe2b39372de48bdc9691f42055f089c0c7529834b2fb07a131585b6a; do
+  hvf="$TMP/husky-h-${hv%%:*}"; hvs="$(sha256sum < "$hvf" | cut -d' ' -f1)"
+  if [ "$hvs" = "${hv#*:}" ]; then
+    ok "H0${hv%%:*}: the Husky 9.${hv:1:1}.${hv:2:1} 'h' fixture is byte-identical to the shipped one"
+  else
+    nok "H0${hv%%:*}: Husky h fixture drifted" "sha256=$hvs"
+    echo "1..$((PASS+FAIL))"; echo "# pass $PASS / fail $FAIL"; exit 1
+  fi
+done
+
+# H21: GREEN ON 1ebb42b BY CONSTRUCTION (wrong-fix control: all three of its grepped lines are in every
+# version, so the old installer also installed). What it pins is that digest pinning did not drop a
+# supported version: each of 9.1.1 / 9.1.2 / 9.1.7 installs AND a push with no marker is BLOCKED end to end.
+# 9.1.1's h sources the repo script with `. "$s"` under an EXIT trap, the most different of the three.
+for hv in 911 912 917; do
+  case "$hv" in 917) hvf="$HUSKY_H" ;; *) hvf="$TMP/husky-h-$hv" ;; esac
+  hs_new "h21-$hv"; cp "$hvf" "$HR/.husky/_/h"
+  OUT="$(hs "$INSTALL" "$HR" 2>&1)"; H21RC=$?; H21OUT="$OUT"
+  hs_branch b; hs_push b
+  { [ "$H21RC" = 0 ] && hs_has "$H21OUT" 'enabled through Husky' \
+    && [ "$(git -C "$HR" config --get forgeward.gate)" = enabled ] \
+    && [ "$RC" != 0 ] && hs_has "$OUT" 'PUSH BLOCKED' && [ ! -e "$SENT" ]; } \
+    && ok "H21: Husky 9.${hv:1:1}.${hv:2:1} h pinned -> installs, an unmarked push is BLOCKED" \
+    || nok "H21: Husky h $hv" "install_rc=$H21RC install_out=$H21OUT push_rc=$RC push_out=$OUT"
+done
+
+# H22: PRE-FIX CONTROL (fails on 1ebb42b: it only grepped for the three lines). The 9.1.7 h with its
+# HUSKY=0 exit moved above the init.sh lines still contains all three, and would skip the block under
+# HUSKY=0. Digest pin: refused with the digest, nothing written.
+hs_new h22
+awk -v L='[ "${HUSKY-}" = "0" ] && exit 0' '$0==L {next} index($0,"if [ -f \"$HOME")==1 {print L} {print}' \
+  "$HUSKY_H" > "$HR/.husky/_/h"
+H22SHA="$(sha256sum < "$HR/.husky/_/h" | cut -d' ' -f1)"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$H22SHA" != 70200b200ca709b0622784f93839a5b2872333a917a09afddefd7dc2d8cdc680 ] \
+  && grep -qxF 'n=$(basename "$0")' "$HR/.husky/_/h" \
+  && [ "$RC" = 1 ] && hs_has "$OUT" "$H22SHA" && hs_has "$OUT" 'pins h by digest' \
+  && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H22: h with the HUSKY=0 exit moved above init.sh -> refused naming its digest, nothing written" \
+  || nok "H22: reordered h" "rc=$RC sha=$H22SHA out=$OUT"
+
+# H23: PRE-FIX CONTROL (fails on 1ebb42b: mv -f replaced a file that appeared after the existence check).
+# Deterministic race: a mktemp shim creates the destination init.sh with foreign content the moment the
+# installer asks for its temp file, then runs the real mktemp.
+hs_new h23; mkdir -p "$TMP/hs-h23/shim"
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.init.sh.forgeward*) d="${a%%/*}"; [ -e "$d/init.sh" ] || printf "FOREIGN\\n" > "$d/init.sh" ;; esac; done\nexec %s "$@"\n' "$(command -v mktemp)" > "$TMP/hs-h23/shim/mktemp"
+chmod +x "$TMP/hs-h23/shim/mktemp"
+OUT="$(hs env PATH="$TMP/hs-h23/shim:$PATH" "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'appeared while installing' && [ "$(cat "$HINIT")" = FOREIGN ] \
+  && [ "$(wc -c < "$HINIT" | tr -d ' ')" = 8 ] && hs_unset_gate \
+  && [ -z "$(ls -A "$HXDG/husky" | grep -v '^init.sh$')" ]; } \
+  && ok "H23: init.sh appearing mid-install -> refused, foreign bytes intact, no temp left, not opted in" \
+  || nok "H23: publish race" "rc=$RC out=$OUT"
+
+# H24: PRE-FIX CONTROL (fails on 1ebb42b: it printed success while the worktree config disabled the gate).
+hs_new h24
+git -C "$HR" config extensions.worktreeConfig true
+git -C "$HR" config --worktree forgeward.gate disabled
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" "forgeward.gate reads 'disabled'" && hs_has "$OUT" 'nothing enforces' \
+  && ! hs_has "$OUT" 'enabled through Husky' && grep -qxF '# >>> forgeward pre-push enforcement >>>' "$HINIT"; } \
+  && ok "H24: worktree config overrides forgeward.gate -> exit 1 with the read-back message, no success banner" \
+  || nok "H24: gate read-back" "rc=$RC out=$OUT"
+
+# H25: PRE-FIX CONTROL (fails on 1ebb42b: the newline-ending link target lost its LF, so the block was
+# written into the file named `real`).
+hs_new h25; mkdir -p "$HXDG/husky"
+printf 'export NL=1\n' > "$HXDG/husky/"$'real\n'; printf 'FOREIGN\n' > "$HXDG/husky/real"
+ln -s $'real\n' "$HINIT"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 0 ] && grep -qxF '# >>> forgeward pre-push enforcement >>>' "$HXDG/husky/"$'real\n' \
+  && grep -qxF 'export NL=1' "$HXDG/husky/"$'real\n' && [ "$(cat "$HXDG/husky/real")" = FOREIGN ] \
+  && [ "$(wc -c < "$HXDG/husky/real" | tr -d ' ')" = 8 ] && [ -L "$HINIT" ]; } \
+  && ok "H25: init.sh link to a newline-ending name -> block lands in that file, the file named real is untouched" \
+  || nok "H25: newline link target" "rc=$RC out=$OUT"
+
+# H26: PRE-FIX CONTROL (fails on 1ebb42b: it fell to the plain path and wrote a hook into .husky/_).
+hs_new h26; rm -f "$HR/.husky/_/pre-push"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'no pre-push stub' && hs_has "$OUT" 'npm install' \
+  && [ ! -e "$HR/.husky/_/pre-push" ] && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H26: known h and no pre-push stub -> refused, .husky/_/pre-push still absent, not opted in" \
+  || nok "H26: missing stub" "rc=$RC out=$OUT"
+
+# H27: PRE-FIX CONTROL (fails on 1ebb42b, which wrote a plain hook or offered the add-inside line).
+hs_new h27; printf '\necho extra\n' >> "$HR/.husky/_/pre-push"
+H27BEFORE="$(git hash-object "$HR/.husky/_/pre-push")"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'stub was modified' && ! hs_has "$OUT" 'add inside that hook' \
+  && [ "$(git hash-object "$HR/.husky/_/pre-push")" = "$H27BEFORE" ] && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H27: known h and a stub with an extra line -> refused, no 'add inside that hook' line, stub untouched" \
+  || nok "H27: modified stub" "rc=$RC out=$OUT"
+
+# H28: PRE-FIX CONTROL (fails on 1ebb42b: `$(cat)` drops the NUL, so 40 bytes read as the 39-byte stub).
+hs_new h28
+{ printf '#!/usr/bin/env sh\n. "$(dirname "$0")/h"'; printf '\0'; } > "$HR/.husky/_/pre-push"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$(wc -c < "$HR/.husky/_/pre-push" | tr -d ' ')" = 40 ] \
+  && [ "$RC" = 1 ] && hs_has "$OUT" 'stub was modified' && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H28: the exact stub plus a NUL byte -> not Husky's stub, refused" \
+  || nok "H28: NUL in stub" "rc=$RC out=$OUT"
+
+# H29: MUST-NOT-FIRE CONTROL (green on 1ebb42b and on master): a non-Husky hooks dir holding an unrelated
+# file named h and no pre-push still takes the plain install.
+hs_new h29; H29D="$TMP/hs-h29/hooks"; mkdir -p "$H29D"; echo 'unrelated' > "$H29D/h"
+git -C "$HR" config core.hooksPath "$H29D"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 0 ] && grep -qF '# forgeward-pre-push enforcement' "$H29D/pre-push" && [ -x "$H29D/pre-push" ] \
+  && [ "$(git -C "$HR" config --get forgeward.gate)" = enabled ] && [ ! -e "$HINIT" ] \
+  && ! hs_has "$OUT" 'pins h by digest'; } \
+  && ok "H29: unrelated file named h in a non-Husky hooks dir -> plain install unchanged" \
+  || nok "H29: plain path with stray h" "rc=$RC out=$OUT"
+
+# H30: PRE-FIX CONTROL (fails on 1ebb42b, which took the plain path's foreign-hook refusal and offered the
+# add-inside line for a file Husky regenerates). Husky 9.1.0's layout: 9.1.1's h beside a `${0%/*}/h`
+# stub. Reinstalling would write that stub again, so the refusal must name 9.1.0 and the upgrade.
+hs_new h30; cp "$HUSKY_H_911" "$HR/.husky/_/h"
+printf '#!/usr/bin/env sh\n. "${0%%/*}/h"' > "$HR/.husky/_/pre-push"
+H30BEFORE="$(git hash-object "$HR/.husky/_/pre-push")"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ grep -qF '${0%/*}/h' "$HR/.husky/_/pre-push" \
+  && [ "$RC" = 1 ] && hs_has "$OUT" 'Husky 9.1.0' && hs_has "$OUT" 'upgrade to 9.1.1' \
+  && ! hs_has "$OUT" 'add inside that hook' \
+  && [ "$(git hash-object "$HR/.husky/_/pre-push")" = "$H30BEFORE" ] && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H30: Husky 9.1.0 layout -> refused with upgrade advice, no 'add inside that hook' line, not opted in" \
+  || nok "H30: Husky 9.1.0" "rc=$RC out=$OUT"
 
 # P28/P29: real-engine positive and negative controls when Gitleaks is installed. This
 # is intentionally optional because Gitleaks remains a user-machine optional dependency;

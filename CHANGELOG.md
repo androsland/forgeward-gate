@@ -12,10 +12,18 @@
   so no earlier line can skip it, and a re-install replaces it and keeps every other byte of the
   file; the file is published atomically to the resolved target (a symlink to it survives).
   `HUSKY=0` does not disable it. The installer refuses, writing nothing and not opting in, when
-  `h` does not source `init.sh` (checked by full line), when the stub is not executable, when
+  `h` is not one of the known Husky `h` files (below), when the stub is not executable, when
   the repo has no `.husky/pre-push` (Husky never reaches `init.sh` then), when the markers in
   `init.sh` are unpaired or nested, or when `init.sh` is a dangling symlink, not a regular
   file, holds a NUL byte or has a relative path.
+- The Husky path is scoped to Husky 9.1.1 through 9.1.7 by the sha256 of `h` (three accepted
+  digests) in place of a line-presence check, which proved neither the order of the lines nor
+  that they were reachable. An unknown `h` is refused naming its digest; a Husky directory
+  with a missing or modified `pre-push` stub is refused; the stub is compared byte for byte.
+  `init.sh` is published with a no-replace hard link when it did not exist, so a file that
+  appears mid-install is never replaced. After opting in the installer reads `forgeward.gate`
+  back and exits 1 when another config scope overrides it. A symlink target ending in a newline
+  is followed intact.
 - If the enforcer path baked into that block is gone, the push fails with one message naming
   the installer instead of a bare 127.
 

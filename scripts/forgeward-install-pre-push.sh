@@ -50,13 +50,84 @@ husky_begin="# >>> forgeward pre-push enforcement >>>"
 husky_end="# <<< forgeward pre-push enforcement <<<"
 husky_stub=$'#!/usr/bin/env sh\n. "$(dirname "$0")/h"'
 
-# Husky v9 is recognised by what the file IS, not by core.hooksPath: the stub is exactly
-# these 39 bytes, with or without one trailing LF, and `h` sits beside it.
+# Husky v9 is recognised by what the files ARE, not by core.hooksPath: the stub is exactly
+# these 39 bytes, with or without one trailing LF (compared with cmp, because command
+# substitution drops NUL bytes and trailing newlines), and `h` beside it must be one of the
+# byte-exact copies below. Line presence in `h` proves neither the order of its lines nor that
+# they are reachable, and text-matching a shell script for either is not a parser; exact bytes
+# make both properties of files this installer has read.
+husky_h_digests="
+c029a943acea5d6e2ddbaa271a1fb22c2da55d56b5c6fb59ca804ac9a4018708
+ae3413a8fe2b39372de48bdc9691f42055f089c0c7529834b2fb07a131585b6a
+70200b200ca709b0622784f93839a5b2872333a917a09afddefd7dc2d8cdc680
+"
+
+# Hashes through stdin, never by name: GNU sha256sum escapes its whole output line when the
+# name holds a backslash or a newline.
+have_sha=1
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256_of() { { sha256sum < "$1" | cut -d' ' -f1; } 2>/dev/null; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256_of() { { shasum -a 256 < "$1" | cut -d' ' -f1; } 2>/dev/null; }
+else
+  have_sha=0
+  sha256_of() { return 1; }
+fi
+
+husky_dir="$(dirname "$hook")"
+husky_h="$husky_dir/h"
+h_present=0; h_sha=""; h_known=0
+if [ -f "$husky_h" ]; then
+  h_present=1
+  h_sha="$(sha256_of "$husky_h")" || h_sha=""
+  case "$h_sha" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+      case "$husky_h_digests" in *"
+$h_sha
+"*) h_known=1 ;; esac ;;
+    *) h_sha="" ;;
+  esac
+fi
+
+stub_state=other
+if [ ! -e "$hook" ] && [ ! -L "$hook" ]; then
+  stub_state=absent
+elif [ -f "$hook" ]; then
+  if { printf '%s' "$husky_stub" | cmp -s - "$hook"; } \
+    || { printf '%s\n' "$husky_stub" | cmp -s - "$hook"; }; then
+    stub_state=exact
+  fi
+fi
+
 is_husky=0
-if [ -f "$hook" ] && [ -f "$(dirname "$hook")/h" ]; then
-  stub_size="$(wc -c < "$hook" | tr -d ' ')"
-  if { [ "$stub_size" = 39 ] || [ "$stub_size" = 40 ]; } && [ "$(cat "$hook")" = "$husky_stub" ]; then
+if [ "$h_present" = 1 ]; then
+  if [ "$stub_state" = exact ] && [ "$h_known" = 1 ]; then
     is_husky=1
+  elif [ "$stub_state" = exact ]; then
+    echo "This Husky's h is not one this installer knows:" >&2
+    echo "  $husky_h" >&2
+    if [ -n "$h_sha" ]; then echo "  sha256 $h_sha" >&2
+    elif [ "$have_sha" = 0 ]; then echo "  (no sha256sum or shasum is available to hash it)" >&2
+    else echo "  (it could not be read)" >&2; fi
+    echo "This installer supports Husky 9.1.1-9.1.7 and pins h by digest, so a newer Husky needs a" >&2
+    echo "forgeward update." >&2
+    echo "Nothing was written (the repo was not opted in)." >&2
+    exit 1
+  elif [ "$h_known" = 1 ] && [ "$stub_state" = absent ]; then
+    echo "Husky's hook directory has no pre-push stub:" >&2
+    echo "  $hook" >&2
+    echo "Reinstalling the repo's dependencies (npm install) regenerates it." >&2
+    echo "Nothing was written (the repo was not opted in)." >&2
+    exit 1
+  elif [ "$h_known" = 1 ]; then
+    # Husky 9.1.0 ships 9.1.1's h with a `${0%/*}/h` stub, so reinstalling would only write
+    # that stub again.
+    echo "The Husky pre-push stub was modified, or is the one Husky 9.1.0 writes:" >&2
+    echo "  $hook" >&2
+    echo "On Husky 9.1.0, upgrade to 9.1.1 or later; otherwise reinstalling the repo's" >&2
+    echo "dependencies (npm install) regenerates it." >&2
+    echo "Nothing was written (the repo was not opted in)." >&2
+    exit 1
   fi
 fi
 
@@ -104,17 +175,20 @@ next_line() {
   [ -n "$line" ]
 }
 
-# Follows a symlink chain without readlink -f (not portable). Prints the final path;
-# returns 1 past 40 hops.
+# Follows a symlink chain without readlink -f (not portable). Sets `resolved` rather than
+# printing it, because command substitution drops trailing newlines from a path; returns 1
+# past 40 hops.
+resolved=""
 resolve_link() {
   local p="$1" hops=0 t
   while [ -L "$p" ]; do
     hops=$((hops + 1))
     [ "$hops" -le 40 ] || return 1
-    t="$(readlink "$p")" || return 1
+    t="$(readlink "$p" && printf x)" || return 1
+    t="${t%x}"; t="${t%$'\n'}"
     case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
   done
-  printf '%s\n' "$p"
+  resolved="$p"
 }
 
 refuse_init() { # refuse_init <line>...: explain, and leave the repo not opted in
@@ -125,19 +199,6 @@ refuse_init() { # refuse_init <line>...: explain, and leave the repo not opted i
 }
 
 if [ "$is_husky" = 1 ]; then
-  husky_h="$(dirname "$hook")/h"
-  h_ok=1
-  for h_line in 'n=$(basename "$0")' \
-    'i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"' \
-    '[ -f "$i" ] && . "$i"'; do
-    grep -qxF -- "$h_line" "$husky_h" 2>/dev/null || h_ok=0
-  done
-  if [ "$h_ok" = 0 ]; then
-    echo "This Husky version's h does not source init.sh, so forgeward cannot chain through it:" >&2
-    echo "  $husky_h" >&2
-    echo "Nothing was written (the repo was not opted in)." >&2
-    exit 1
-  fi
   if [ ! -x "$hook" ]; then
     echo "The Husky stub is not executable, so git ignores it and nothing would enforce:" >&2
     echo "  $hook" >&2
@@ -168,9 +229,13 @@ if [ "$is_husky" = 1 ]; then
       exit 1 ;;
   esac
 
-  dest="$(resolve_link "$init")" || refuse_init "Husky init file is a symlink chain of more than 40 links:" "  $init"
+  resolve_link "$init" || refuse_init "Husky init file is a symlink chain of more than 40 links:" "  $init"
+  dest="$resolved"
   if [ -L "$init" ] && [ ! -e "$dest" ]; then
     refuse_init "Husky init file is a dangling symlink:" "  $init -> $dest"
+  fi
+  if [ -e "$init" ] && [ ! "$init" -ef "$dest" ]; then
+    refuse_init "could not resolve the Husky init file's symlink:" "  $init" "  resolved to $dest"
   fi
   if [ -e "$dest" ] && [ ! -f "$dest" ]; then
     refuse_init "Husky init file is not a regular file (Husky's [ -f ] test would skip it):" "  $dest"
@@ -228,13 +293,25 @@ if [ "$is_husky" = 1 ]; then
     fi
   } >> "$out"
 
-  if [ -n "$snap" ] && ! cmp -s "$snap" "$dest"; then
-    echo "Husky init file changed while installing:" >&2
-    echo "  $dest" >&2
-    echo "Nothing was published (the repo was not opted in). Re-run the installer." >&2
-    exit 1
+  if [ -n "$snap" ]; then
+    if ! cmp -s "$snap" "$dest"; then
+      echo "Husky init file changed while installing:" >&2
+      echo "  $dest" >&2
+      echo "Nothing was published (the repo was not opted in). Re-run the installer." >&2
+      exit 1
+    fi
+    mv -f "$out" "$dest"
+  else
+    # A hard link fails when $dest exists, where a rename would silently replace a file that
+    # appeared after the existence check.
+    if ! ln "$out" "$dest" 2>/dev/null; then
+      if [ -e "$dest" ] || [ -L "$dest" ]; then
+        refuse_init "Husky init file appeared while installing:" "  $dest" "Re-run the installer."
+      fi
+      refuse_init "could not publish the Husky init file:" "  $dest"
+    fi
+    rm -f "$out"
   fi
-  mv -f "$out" "$dest"
   out=""
   rm -f "$snap"; snap=""
   trap - EXIT
@@ -246,8 +323,17 @@ if [ "$is_husky" = 1 ]; then
     exit 1
   fi
 
-  # Opt in only AFTER the block is in place, as on the plain path.
-  git -C "$repo" config forgeward.gate enabled
+  # Opt in only AFTER the block is in place, as on the plain path. The value is read back
+  # because another config scope can override the write and leave the block inert.
+  gate_ok=1
+  git -C "$repo" config forgeward.gate enabled || gate_ok=0
+  gate_val="$(git -C "$repo" config --get forgeward.gate 2>/dev/null || true)"
+  if [ "$gate_ok" = 0 ] || [ "$gate_val" != enabled ]; then
+    echo "The forgeward block is installed, but forgeward.gate reads '$gate_val' in this repo" >&2
+    echo "(another scope overrides it, e.g. a worktree config or GIT_CONFIG_* in this environment)," >&2
+    echo "so nothing enforces here." >&2
+    exit 1
+  fi
 
   echo "forgeward: pre-push enforcement enabled through Husky."
   echo "  opt-in:   git config forgeward.gate = enabled  (in $repo)"

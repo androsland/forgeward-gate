@@ -456,6 +456,12 @@ preferring to delete a weightless detail rather than correct it.
   say so, when the effective hooks dir does not exist and `core.hooksPath` is relative.
   (source: Husky pre-push work, 2026-12-17) **Priority:** P3
 
+- **The plain install path does not read back `forgeward.gate` after opting in.** The Husky path
+  does, and exits 1 when another scope overrides the value; the plain path still reports
+  success while a worktree config (`extensions.worktreeConfig`) or `GIT_CONFIG_*` leaves the
+  hook inert. **What would settle it:** the same read-back before the plain success banner.
+  (source: round-2 review, 2026-12-17) **Priority:** P3
+
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
   locality clause and diverges on DOS reserved device names.** git's real predicate is
   `!colon || (slash && slash < colon) || (has_dos_drive_prefix() && is_valid_path())`.
