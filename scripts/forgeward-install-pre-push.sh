@@ -9,7 +9,8 @@
 #      enforcer is opt-in (step 1) so it is a NO-OP everywhere except repos that ran
 #      this installer. That is why the opt-in exists.
 #
-# Idempotent. Refuses to clobber a foreign pre-push — prints how to chain instead.
+# Idempotent. Refuses to clobber an untracked foreign pre-push (prints how to chain) and a
+# tracked one (prints why not).
 # gstack's managed wrapper is the one recognized exception: it deliberately chains
 # `pre-push.local` in the effective hooks dir, so forgeward installs there without
 # modifying gstack.
@@ -81,17 +82,12 @@ BLOCK_HEAD
     echo "forgeward pre-push: could not create a temp file to buffer the push; refusing." >&2
     exit 1
   }
-  if ! cat > "$_forgeward_buf"; then
+  if ! cat >| "$_forgeward_buf"; then
     rm -f "$_forgeward_buf"
     echo "forgeward pre-push: could not buffer the push; refusing." >&2
     exit 1
   fi
-  "$_forgeward_enforcer" "$@" < "$_forgeward_buf"
-  _forgeward_rc=$?
-  if [ "$_forgeward_rc" -ne 0 ]; then
-    rm -f "$_forgeward_buf"
-    exit "$_forgeward_rc"
-  fi
+  if "$_forgeward_enforcer" "$@" < "$_forgeward_buf"; then :; else _forgeward_rc=$?; rm -f "$_forgeward_buf"; exit "$_forgeward_rc"; fi
   exec < "$_forgeward_buf"
   rm -f "$_forgeward_buf"
   unset _forgeward_enforcer _forgeward_buf _forgeward_rc
@@ -108,12 +104,44 @@ next_line() {
   [ -n "$line" ]
 }
 
+# Follows a symlink chain without readlink -f (not portable). Prints the final path;
+# returns 1 past 40 hops.
+resolve_link() {
+  local p="$1" hops=0 t
+  while [ -L "$p" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || return 1
+    t="$(readlink "$p")" || return 1
+    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+  done
+  printf '%s\n' "$p"
+}
+
+refuse_init() { # refuse_init <line>...: explain, and leave the repo not opted in
+  local l
+  for l in "$@"; do echo "$l" >&2; done
+  echo "Left it untouched (the repo was not opted in)." >&2
+  exit 1
+}
+
 if [ "$is_husky" = 1 ]; then
   husky_h="$(dirname "$hook")/h"
-  if ! grep -qF -- 'i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"' "$husky_h" 2>/dev/null \
-    || ! grep -qF -- '[ -f "$i" ] && . "$i"' "$husky_h" 2>/dev/null; then
+  h_ok=1
+  for h_line in 'n=$(basename "$0")' \
+    'i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"' \
+    '[ -f "$i" ] && . "$i"'; do
+    grep -qxF -- "$h_line" "$husky_h" 2>/dev/null || h_ok=0
+  done
+  if [ "$h_ok" = 0 ]; then
     echo "This Husky version's h does not source init.sh, so forgeward cannot chain through it:" >&2
     echo "  $husky_h" >&2
+    echo "Nothing was written (the repo was not opted in)." >&2
+    exit 1
+  fi
+  if [ ! -x "$hook" ]; then
+    echo "The Husky stub is not executable, so git ignores it and nothing would enforce:" >&2
+    echo "  $hook" >&2
+    echo "Reinstalling the repo's dependencies (npm install) regenerates it." >&2
     echo "Nothing was written (the repo was not opted in)." >&2
     exit 1
   fi
@@ -129,8 +157,38 @@ if [ "$is_husky" = 1 ]; then
   fi
 
   init="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"
+  case "$init" in
+    /*) ;;
+    *)
+      echo "The Husky init path is not absolute:" >&2
+      echo "  $init" >&2
+      echo "h would resolve it against the hook's working directory, not this installer's." >&2
+      echo "Set XDG_CONFIG_HOME (or HOME) to an absolute path and re-run." >&2
+      echo "Nothing was written (the repo was not opted in)." >&2
+      exit 1 ;;
+  esac
 
-  if [ -e "$init" ]; then
+  dest="$(resolve_link "$init")" || refuse_init "Husky init file is a symlink chain of more than 40 links:" "  $init"
+  if [ -L "$init" ] && [ ! -e "$dest" ]; then
+    refuse_init "Husky init file is a dangling symlink:" "  $init -> $dest"
+  fi
+  if [ -e "$dest" ] && [ ! -f "$dest" ]; then
+    refuse_init "Husky init file is not a regular file (Husky's [ -f ] test would skip it):" "  $dest"
+  fi
+
+  # The user's file is never truncated or deleted: the new content is built in a temp file
+  # beside the resolved target and renamed over it, so a symlink to it survives. A hard
+  # link to the old file does not.
+  snap=""; out=""
+  trap 'rm -f "$snap" "$out"' EXIT
+  destdir="$(dirname "$dest")"
+  if [ -e "$dest" ]; then
+    snap="$(mktemp "$destdir/.init.sh.forgeward.XXXXXX")"
+    cp -p "$dest" "$snap" || refuse_init "Could not snapshot the Husky init file:" "  $dest"
+    # bash `read` cannot carry a NUL byte through, so rewriting would silently lose it.
+    if ! tr -d '\000' < "$snap" | cmp -s - "$snap"; then
+      refuse_init "Husky init file contains a NUL byte, which this installer cannot preserve:" "  $dest"
+    fi
     depth=0; bad=0; line=""
     while next_line; do
       if [ "$line" = "$husky_begin" ]; then
@@ -140,41 +198,53 @@ if [ "$is_husky" = 1 ]; then
         [ "$depth" = 1 ] || bad=1
         depth=0
       fi
-    done < "$init"
+    done < "$snap"
     if [ "$bad" = 1 ] || [ "$depth" != 0 ]; then
       echo "Husky init file has unpaired or nested forgeward markers:" >&2
       echo "  $init" >&2
       echo "Left it untouched (the repo was not opted in). Fix or delete the marker lines, then re-run." >&2
       exit 1
     fi
+    out="$(mktemp "$destdir/.init.sh.forgeward.XXXXXX")"
+    cp -p "$dest" "$out" || refuse_init "Could not copy the Husky init file's mode:" "  $dest"
+    : >| "$out"
+  else
+    mkdir -p "$destdir"
+    out="$(mktemp "$destdir/.init.sh.forgeward.XXXXXX")"
   fi
 
-  mkdir -p "$(dirname "$init")"
-  # Rebuilt in a temp file beside it, then copied over the target with `cat >` rather than
-  # `mv`: init.sh may be a symlink into a dotfiles repo, and `cat >` keeps the link and mode.
-  init_tmp="$(mktemp "$(dirname "$init")/.init.sh.forgeward.XXXXXX")"
-  trap 'rm -f "$init_tmp"' EXIT
-  placed=0; skipping=0; last_open=0; line=""
-  if [ -e "$init" ]; then
-    while next_line; do
-      if [ "$line" = "$husky_begin" ]; then
-        skipping=1; last_open=0
-        if [ "$placed" = 0 ]; then emit_husky_block >> "$init_tmp"; placed=1; fi
-        continue
-      fi
-      if [ "$line" = "$husky_end" ]; then skipping=0; last_open=0; continue; fi
-      [ "$skipping" = 0 ] || continue
-      if [ "$term" = 1 ]; then printf '%s\n' "$line" >> "$init_tmp"; last_open=0
-      else printf '%s' "$line" >> "$init_tmp"; last_open=1; fi
-    done < "$init"
+  # The block goes first, so no foreign line before it (`return 0`, a reassigned `n`) can
+  # skip it. Every complete existing block is dropped; foreign bytes follow unchanged.
+  {
+    emit_husky_block
+    if [ -n "$snap" ]; then
+      skipping=0; line=""
+      while next_line; do
+        if [ "$line" = "$husky_begin" ]; then skipping=1; continue; fi
+        if [ "$line" = "$husky_end" ]; then skipping=0; continue; fi
+        [ "$skipping" = 0 ] || continue
+        if [ "$term" = 1 ]; then printf '%s\n' "$line"; else printf '%s' "$line"; fi
+      done < "$snap"
+    fi
+  } >> "$out"
+
+  if [ -n "$snap" ] && ! cmp -s "$snap" "$dest"; then
+    echo "Husky init file changed while installing:" >&2
+    echo "  $dest" >&2
+    echo "Nothing was published (the repo was not opted in). Re-run the installer." >&2
+    exit 1
   fi
-  if [ "$placed" = 0 ]; then
-    [ "$last_open" = 0 ] || printf '\n' >> "$init_tmp"
-    emit_husky_block >> "$init_tmp"
-  fi
-  cat "$init_tmp" > "$init"
-  rm -f "$init_tmp"
+  mv -f "$out" "$dest"
+  out=""
+  rm -f "$snap"; snap=""
   trap - EXIT
+
+  if [ ! -f "$init" ] || ! grep -qxF -- "$husky_begin" "$init"; then
+    echo "The forgeward block is not in the Husky init file after writing:" >&2
+    echo "  $init" >&2
+    echo "Nothing is enforced (the repo was not opted in)." >&2
+    exit 1
+  fi
 
   # Opt in only AFTER the block is in place, as on the plain path.
   git -C "$repo" config forgeward.gate enabled

@@ -506,6 +506,7 @@ Husky v9 points `core.hooksPath` at `.husky/_/`, a generated, gitignored directo
 `.husky/pre-push`. The installer recognises the stub by its bytes (not by the `core.hooksPath`
 string) and chains through that init file: it writes one delimited block between
 `# >>> forgeward pre-push enforcement >>>` and `# <<< forgeward pre-push enforcement <<<`,
+places it **first** in the file (so no earlier line, such as a `return 0`, can skip it),
 replaces it on a re-install, and leaves every other byte of the file alone. It writes nothing
 into `.husky/_/` (Husky regenerates it) or `.husky/pre-push` (tracked: it would publish your
 machine-specific enforcer path to every clone). The block buffers the push's stdin, runs the
@@ -518,6 +519,13 @@ the markers.
 - One block serves all of your Husky v9 repos, so the most recent install's enforcer path
   applies to every one of them. If that path is gone the push fails with one message naming
   the installer, not a bare 127.
+- Because the block runs first, a `PATH` change made later in `init.sh` does not apply to the
+  enforcer; whatever it needs (`jq`, `python3`, `gitleaks`) belongs in the environment git runs
+  with.
+- The installer refuses, writing nothing and not opting in, when `init.sh` is not a regular file
+  (after following symlinks; a symlink is kept and its target is rewritten), is a dangling
+  symlink, holds a NUL byte, or its path is relative, and when the stub is not executable
+  (`npm install` regenerates it).
 - `git push --no-verify` skips it, as for any pre-push hook.
 
 **MUST NOT FIRE ON:** a Husky repo without `forgeward.gate=enabled` (the block is a no-op: no
@@ -528,7 +536,10 @@ gstack `pre-push.local` paths are unchanged).
 so the installer refuses and says so); a worktree where `npm install` never ran, which has no
 `.husky/_` and runs no hooks; Husky v4 `.huskyrc`, lefthook, simple-git-hooks and the pre-commit
 framework (refused, with a note that the manager may regenerate the hook and that the
-enforcer line does not belong in its tracked config); and `git push --no-verify`.
+enforcer line does not belong in its tracked config); a push from an environment whose `HOME`
+or `XDG_CONFIG_HOME` resolves to a different `init.sh` than the installer's (a GUI client, `sudo`,
+another user of a shared clone): `h` sources that other file, the opt-in stays set, and nothing
+enforces there; and `git push --no-verify`.
 
 Turn it back **off** for a repo (leaves any shared hook in place; just no-ops there):
 

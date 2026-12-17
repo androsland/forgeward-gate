@@ -28,8 +28,26 @@ then checks `HUSKY=0`, then runs `sh -e` on the repo script.
 - **`HUSKY=0` still enforces**, because `init.sh` is sourced before `h` reads `HUSKY`. Kept and
   documented as stronger than the plain hook; making it honour `HUSKY=0` would make the bypass
   the default CI and tooling already use.
-- **`cat tmp > init`, not `mv`**: `init.sh` may be a symlink into a dotfiles repo, and `cat >`
-  keeps the link and the mode. Foreign bytes are preserved exactly, and a re-run is byte-identical.
+- **Atomic publication to the resolved target.** The installer follows `init.sh` through any
+  symlink chain (portable loop, 40 hops), takes a snapshot of the target, builds the new content
+  in a temp file made with `cp -p` (so it carries the target's mode), compares the snapshot with
+  the target and then `mv`s over the target. The user's file is never truncated or deleted, a
+  symlink to it survives because the rename lands on the resolved path, and a hard link to the
+  old file does not survive. Foreign bytes are preserved exactly and a re-run is byte-identical.
+  A dangling link, a non-regular target (`/dev/null`, which Husky's `[ -f ]` skips), a NUL byte
+  (bash `read` cannot carry it) and a relative init path (`h` resolves it against the hook's cwd)
+  are refused.
+- **The block goes FIRST in `init.sh`.** Appended after foreign lines, a `return 0` or an
+  `n=...` before it skipped enforcement while the installer reported success. With the block
+  first nothing can end the sourcing or reassign `n` before it runs; the cost is that a later
+  `PATH` change in `init.sh` does not reach the enforcer. The block also buffers with `>|` and
+  tests the enforcer as an `if` condition so an inherited `set -C` or `set -e` (if a user moves
+  it) cannot skip the cleanup.
+- **Accepted residues.** No lock: the snapshot compare narrows but does not close the window
+  between the compare and the `mv`. An interrupted push can leave one small buffer of ref names
+  and SHAs in `TMPDIR` (a trap would replace the user's own traps in `h`'s shell). Read errors
+  while parsing the snapshot are not told apart from end of file (it is a copy made a moment
+  earlier by a checked `cp`).
 - **One block serves every Husky repo of the user**, so the last install's enforcer path applies
   to all of them. Variables in the block are `_forgeward_`-prefixed because it is sourced into
   `h`'s shell and must not touch `n`, `s`, `i` or `c`.

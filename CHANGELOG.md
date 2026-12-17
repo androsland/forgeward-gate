@@ -8,11 +8,14 @@
   by its content, and enforcement is chained through one delimited block in the user's own
   `${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh`, never through a repo file. The block acts
   only on pre-push in repos with `forgeward.gate=enabled`, buffers stdin, runs the enforcer and
-  replays the same bytes to the repo's `.husky/pre-push`. A re-install replaces the block and
-  keeps every other byte of the file. `HUSKY=0` does not disable it. The installer refuses,
-  writing nothing and not opting in, when `h` does not source `init.sh`, when the repo has no
-  `.husky/pre-push` (Husky never reaches `init.sh` then), or when the markers in `init.sh` are
-  unpaired or nested.
+  replays the same bytes to the repo's `.husky/pre-push`. The block is placed first in the file
+  so no earlier line can skip it, and a re-install replaces it and keeps every other byte of the
+  file; the file is published atomically to the resolved target (a symlink to it survives).
+  `HUSKY=0` does not disable it. The installer refuses, writing nothing and not opting in, when
+  `h` does not source `init.sh` (checked by full line), when the stub is not executable, when
+  the repo has no `.husky/pre-push` (Husky never reaches `init.sh` then), when the markers in
+  `init.sh` are unpaired or nested, or when `init.sh` is a dangling symlink, not a regular
+  file, holds a NUL byte or has a relative path.
 - If the enforcer path baked into that block is gone, the push fails with one message naming
   the installer instead of a bare 127.
 
