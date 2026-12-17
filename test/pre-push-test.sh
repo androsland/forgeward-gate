@@ -532,7 +532,8 @@ hs_push() { # hs_push <branch> [env...]: a real push, git drives the hook; sets 
   OUT="$( cd "$HR" && env HOME="$HHOME" XDG_CONFIG_HOME="$HXDG" "$@" git push -q origin "$b" 2>&1 )"; RC=$?
 }
 hs_line() { printf 'refs/heads/%s %s refs/heads/%s %s\n' "$1" "$HSHA" "$1" "$ZERO"; }
-hs_unset_gate() { ! git -C "$HR" config --get forgeward.gate >/dev/null 2>&1; }
+# --local: a forgeward.gate in the real user's global config must not decide what the installer wrote.
+hs_unset_gate() { ! env -u GIT_CONFIG git -C "$HR" config --local --get forgeward.gate >/dev/null 2>&1; }
 
 # H1: GREEN ON f9d001b (tightened, not a regression catch: it asserts the enforcer's PUSH BLOCKED text, not the word `forgeward`, which every $TMP path
 # contains; the loose form is what let a git error naming a path pass). Installed, no marker: the push is refused by forgeward and the repo's
@@ -954,6 +955,71 @@ OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
   && [ "$(git hash-object "$HR/.husky/_/pre-push")" = "$H30BEFORE" ] && hs_unset_gate && [ ! -e "$HINIT" ]; } \
   && ok "H30: Husky 9.1.0 layout -> refused with upgrade advice, no 'add inside that hook' line, not opted in" \
   || nok "H30: Husky 9.1.0" "rc=$RC out=$OUT"
+
+# H23b/H23c: PRE-FIX CONTROL (fails on 68dd1c2: `ln` linked the temp file INSIDE a directory that appeared at
+# init.sh, and the stray copy stayed there). H23's deterministic race, with a directory and a link to one.
+for h23v in dir link; do
+  hs_new "h23$h23v"; mkdir -p "$TMP/hs-h23$h23v/shim" "$TMP/hs-h23$h23v/elsewhere"
+  cat > "$TMP/hs-h23$h23v/shim/mktemp" <<SHIM
+#!/bin/sh
+for a in "\$@"; do case "\$a" in *.init.sh.forgeward*) d="\${a%/*}"
+  if [ ! -e "\$d/init.sh" ]; then
+    if [ "$h23v" = dir ]; then mkdir "\$d/init.sh"; else ln -s "$TMP/hs-h23$h23v/elsewhere" "\$d/init.sh"; fi
+  fi ;; esac; done
+exec $(command -v mktemp) "\$@"
+SHIM
+  chmod +x "$TMP/hs-h23$h23v/shim/mktemp"
+  OUT="$(hs env PATH="$TMP/hs-h23$h23v/shim:$PATH" "$INSTALL" "$HR" 2>&1)"; RC=$?
+  { [ "$RC" = 1 ] && hs_has "$OUT" 'appeared while installing' && [ -d "$HINIT" ] \
+    && [ -z "$(ls -A "$HINIT")" ] && [ -z "$(ls -A "$HXDG/husky" | grep -v '^init.sh$')" ] && hs_unset_gate; } \
+    && ok "H23-$h23v: a $h23v appearing at init.sh mid-install -> refused, nothing left inside it or beside it" \
+    || nok "H23-$h23v: publish race into a $h23v" "rc=$RC out=$OUT contents=$(ls -A "$HINIT" 2>&1)"
+done
+
+# H25b: PRE-FIX CONTROL (fails on 68dd1c2: dirname dropped the LF of an intermediate directory, so a chain that
+# dangles resolved to the unrelated dir/real, which the installer rewrote).
+hs_new h25b; mkdir -p "$HXDG/husky/"$'dir\n' "$HXDG/husky/dir"
+ln -s real "$HXDG/husky/"$'dir\n/next'; printf 'FOREIGN\n' > "$HXDG/husky/dir/real"
+ln -s $'dir\n/next' "$HINIT"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'dangling symlink' && [ "$(cat "$HXDG/husky/dir/real")" = FOREIGN ] \
+  && [ "$(wc -c < "$HXDG/husky/dir/real" | tr -d ' ')" = 8 ] && [ ! -e "$HXDG/husky/"$'dir\n/real' ] \
+  && [ -z "$(ls -A "$HXDG/husky/dir" | grep -v '^real$')" ] && hs_unset_gate; } \
+  && ok "H25b: chain through a newline-ending directory that dangles -> refused, the unrelated dir/real untouched" \
+  || nok "H25b: dangling chain through newline dir" "rc=$RC out=$OUT"
+
+# H25c: PRE-FIX CONTROL (fails on 68dd1c2, which resolved to dir/real and then refused on the -ef check). The
+# same chain with its real target present: the block lands in dir<LF>/real and dir/real keeps its bytes.
+hs_new h25c; mkdir -p "$HXDG/husky/"$'dir\n' "$HXDG/husky/dir"
+ln -s real "$HXDG/husky/"$'dir\n/next'; printf 'FOREIGN\n' > "$HXDG/husky/dir/real"
+printf 'export NL=2\n' > "$HXDG/husky/"$'dir\n/real'
+ln -s $'dir\n/next' "$HINIT"
+OUT="$(hs "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 0 ] && grep -qxF '# >>> forgeward pre-push enforcement >>>' "$HXDG/husky/"$'dir\n/real' \
+  && grep -qxF 'export NL=2' "$HXDG/husky/"$'dir\n/real' && [ "$(cat "$HXDG/husky/dir/real")" = FOREIGN ] \
+  && [ -L "$HINIT" ] && [ -L "$HXDG/husky/"$'dir\n/next' ]; } \
+  && ok "H25c: chain through a newline-ending directory -> block lands in its real target, dir/real untouched" \
+  || nok "H25c: chain through newline dir" "rc=$RC out=$OUT"
+
+# H26b: PRE-FIX CONTROL (fails on 68dd1c2: an h it could not hash read as "not Husky's", so a missing stub fell to
+# the plain path, which wrote a hook into .husky/_). Both hash tools fail here.
+hs_new h26b; rm -f "$HR/.husky/_/pre-push"; mkdir -p "$TMP/hs-h26b/shim"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/hs-h26b/shim/sha256sum"; cp "$TMP/hs-h26b/shim/sha256sum" "$TMP/hs-h26b/shim/shasum"
+chmod +x "$TMP/hs-h26b/shim/sha256sum" "$TMP/hs-h26b/shim/shasum"
+OUT="$(hs env PATH="$TMP/hs-h26b/shim:$PATH" "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'could not be hashed' && [ ! -e "$HR/.husky/_/pre-push" ] \
+  && hs_unset_gate && [ ! -e "$HINIT" ]; } \
+  && ok "H26b: h that cannot be hashed and no stub -> refused, nothing written into .husky/_" \
+  || nok "H26b: unhashable h" "rc=$RC out=$OUT"
+
+# H31: PRE-FIX CONTROL (fails on 68dd1c2: with GIT_CONFIG set, the opt-in and its read-back both used that file,
+# so the installer reported enforcement while the repo's own config was never opted in).
+hs_new h31
+OUT="$(hs env GIT_CONFIG="$TMP/hs-h31/alt" "$INSTALL" "$HR" 2>&1)"; RC=$?
+{ [ "$RC" = 1 ] && hs_has "$OUT" 'GIT_CONFIG is set' && ! hs_has "$OUT" 'enabled through Husky' \
+  && hs_unset_gate && [ ! -e "$HINIT" ] && [ ! -e "$TMP/hs-h31/alt" ]; } \
+  && ok "H31: GIT_CONFIG set -> refused before writing, the repo is not opted in" \
+  || nok "H31: GIT_CONFIG" "rc=$RC out=$OUT"
 
 # P28/P29: real-engine positive and negative controls when Gitleaks is installed. This
 # is intentionally optional because Gitleaks remains a user-machine optional dependency;

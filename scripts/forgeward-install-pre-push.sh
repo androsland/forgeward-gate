@@ -128,6 +128,16 @@ if [ "$h_present" = 1 ]; then
     echo "dependencies (npm install) regenerates it." >&2
     echo "Nothing was written (the repo was not opted in)." >&2
     exit 1
+  elif [ -z "$h_sha" ]; then
+    # An h that cannot be hashed may be Husky's own; the plain path would then write a hook into
+    # the directory Husky regenerates.
+    echo "A file named h sits beside the pre-push hook and could not be hashed, so this installer" >&2
+    echo "cannot tell whether this is Husky's generated hook directory:" >&2
+    echo "  $husky_h" >&2
+    if [ "$have_sha" = 0 ]; then echo "  (no sha256sum or shasum is available)" >&2
+    else echo "  (it could not be read)" >&2; fi
+    echo "Nothing was written (the repo was not opted in)." >&2
+    exit 1
   fi
 fi
 
@@ -176,8 +186,8 @@ next_line() {
 }
 
 # Follows a symlink chain without readlink -f (not portable). Sets `resolved` rather than
-# printing it, because command substitution drops trailing newlines from a path; returns 1
-# past 40 hops.
+# printing it, and splits directories with `${p%/*}` rather than dirname, because command
+# substitution drops trailing newlines from a path; returns 1 past 40 hops. $1 is absolute.
 resolved=""
 resolve_link() {
   local p="$1" hops=0 t
@@ -186,7 +196,7 @@ resolve_link() {
     [ "$hops" -le 40 ] || return 1
     t="$(readlink "$p" && printf x)" || return 1
     t="${t%x}"; t="${t%$'\n'}"
-    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+    case "$t" in /*) p="$t" ;; *) p="${p%/*}/$t" ;; esac
   done
   resolved="$p"
 }
@@ -199,6 +209,15 @@ refuse_init() { # refuse_init <line>...: explain, and leave the repo not opted i
 }
 
 if [ "$is_husky" = 1 ]; then
+  # GIT_CONFIG redirects every `git config` read and write to that file, so the opt-in and its
+  # read-back below would agree with each other while the repo's own config stayed unchanged.
+  if [ -n "${GIT_CONFIG-}" ]; then
+    echo "GIT_CONFIG is set, so 'git config' would opt in that file instead of this repo's config:" >&2
+    echo "  GIT_CONFIG=$GIT_CONFIG" >&2
+    echo "Unset it and re-run." >&2
+    echo "Nothing was written (the repo was not opted in)." >&2
+    exit 1
+  fi
   if [ ! -x "$hook" ]; then
     echo "The Husky stub is not executable, so git ignores it and nothing would enforce:" >&2
     echo "  $hook" >&2
@@ -231,7 +250,9 @@ if [ "$is_husky" = 1 ]; then
 
   resolve_link "$init" || refuse_init "Husky init file is a symlink chain of more than 40 links:" "  $init"
   dest="$resolved"
-  if [ -L "$init" ] && [ ! -e "$dest" ]; then
+  # The kernel decides whether the link dangles, and resolve_link must agree with it on which
+  # file it names; this installer's own resolution is never the authority on either.
+  if [ -L "$init" ] && [ ! -e "$init" ]; then
     refuse_init "Husky init file is a dangling symlink:" "  $init -> $dest"
   fi
   if [ -e "$init" ] && [ ! "$init" -ef "$dest" ]; then
@@ -246,7 +267,7 @@ if [ "$is_husky" = 1 ]; then
   # link to the old file does not.
   snap=""; out=""
   trap 'rm -f "$snap" "$out"' EXIT
-  destdir="$(dirname "$dest")"
+  destdir="${dest%/*}"; [ -n "$destdir" ] || destdir=/
   if [ -e "$dest" ]; then
     snap="$(mktemp "$destdir/.init.sh.forgeward.XXXXXX")"
     cp -p "$dest" "$snap" || refuse_init "Could not snapshot the Husky init file:" "  $dest"
@@ -309,6 +330,12 @@ if [ "$is_husky" = 1 ]; then
         refuse_init "Husky init file appeared while installing:" "  $dest" "Re-run the installer."
       fi
       refuse_init "could not publish the Husky init file:" "  $dest"
+    fi
+    # A directory (or a link to one) that appeared at $dest makes ln succeed by linking INSIDE it.
+    if [ ! "$dest" -ef "$out" ]; then
+      stray="$dest/${out##*/}"
+      if [ "$stray" -ef "$out" ]; then rm -f "$stray"; fi
+      refuse_init "Husky init file appeared while installing:" "  $dest" "Re-run the installer."
     fi
     rm -f "$out"
   fi

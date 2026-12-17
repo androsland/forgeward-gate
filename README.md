@@ -531,7 +531,11 @@ the markers.
   symlink, holds a NUL byte, or its path is relative, and when the stub is not executable
   (`npm install` regenerates it).
 - A Husky hook directory whose `pre-push` stub is missing or modified is refused too (`npm install`
-  regenerates it); nothing is written into `.husky/_`.
+  regenerates it); nothing is written into `.husky/_`. So is any hook directory holding a file
+  named `h` that cannot be hashed (no `sha256sum` or `shasum`, or unreadable), since it may be
+  Husky's.
+- `GIT_CONFIG` set in the installer's environment is refused before anything is written: it
+  redirects `git config`, so the opt-in would land in that file instead of the repo's.
 - After opting in, the installer reads `forgeward.gate` back. If another scope overrides it (a
   worktree config, `GIT_CONFIG_*` in the environment) it exits 1 saying the block is installed
   but nothing enforces here.

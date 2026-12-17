@@ -22,8 +22,11 @@
   with a missing or modified `pre-push` stub is refused; the stub is compared byte for byte.
   `init.sh` is published with a no-replace hard link when it did not exist, so a file that
   appears mid-install is never replaced. After opting in the installer reads `forgeward.gate`
-  back and exits 1 when another config scope overrides it. A symlink target ending in a newline
-  is followed intact.
+  back and exits 1 when another config scope overrides it, and refuses outright when
+  `GIT_CONFIG` is set. A symlink chain through names ending in a newline is followed intact, and
+  the kernel, not the installer's own resolution, decides whether it dangles. An `h` that cannot
+  be hashed is refused rather than read as "not Husky's", and a directory appearing at `init.sh`
+  mid-install is refused with nothing left inside it.
 - If the enforcer path baked into that block is gone, the push fails with one message naming
   the installer instead of a bare 127.
 

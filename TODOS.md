@@ -459,8 +459,15 @@ preferring to delete a weightless detail rather than correct it.
 - **The plain install path does not read back `forgeward.gate` after opting in.** The Husky path
   does, and exits 1 when another scope overrides the value; the plain path still reports
   success while a worktree config (`extensions.worktreeConfig`) or `GIT_CONFIG_*` leaves the
-  hook inert. **What would settle it:** the same read-back before the plain success banner.
-  (source: round-2 review, 2026-12-17) **Priority:** P3
+  hook inert, or while `GIT_CONFIG` sends the opt-in to another file (the Husky path refuses
+  that). **What would settle it:** the same refusal and read-back before the plain success
+  banner. (source: round-2 and round-3 reviews, 2026-12-17) **Priority:** P3
+
+- **The Husky tests need GNU `sha256sum` and `stat -c`.** The installer falls back to
+  `shasum -a 256`, but H0, H9, H19, H21 and H22 call `sha256sum` directly and H15b uses
+  `stat -c`, so on stock macOS the suite stops at H0 before the fallback is exercised.
+  **What would settle it:** portable test helpers and one case run with only `shasum` on PATH.
+  (source: round-3 review, 2026-12-17) **Priority:** P3
 
 - **The drive-letter arm in `remote_is_networked()` approximates git's third
   locality clause and diverges on DOS reserved device names.** git's real predicate is
