@@ -1027,10 +1027,14 @@ themselves so that none of them requires the commit to be actionable.
   default of `[vuln,secret]`, and `secret` on `trivy fs <dir>` walks the filesystem,
   untracked files included: the reason `agents/security-reviewer.md` leaves it out. Both
   reviewers pass `--scanners` explicitly; nothing enforces it, and the trivy arm in
-  `forgeward-scan.sh` checks `--scanners` only to decide on network isolation. **What would
-  settle it:** have the trivy arm refuse an `fs` call whose effective scanners include
+  `forgeward-scan.sh` reads the scanner flags only to decide on network isolation. **What
+  would settle it:** have the trivy arm refuse an `fs` call whose effective scanners include
   `secret` (no `--scanners` at all included), with a stub leg and a real-binary leg that
-  plants an untracked file. **Priority:** P3
+  plants an untracked file. Recognising `secret` is the same list of spellings the
+  misconfiguration check needed (`--scanners`, the hidden `--security-checks`,
+  `TRIVY_SCANNERS`, `TRIVY_SECURITY_CHECKS`), so it needs the same kind of backstop. A
+  repeated `--misconfig-scanners` merges rather than replaces (measured), and `--scanners`
+  may too: measure before relying on an appended value. **Priority:** P3
 - **`supply-chain-reviewer`'s trivy dependency scan may resolve packages from hosts the
   repository names.** (0.47.0 scanner-trust branch, 2026-12-17) Its invocation carries no
   `--offline-scan`, which trivy 0.74.0's help describes as "do not issue API requests to
@@ -1055,6 +1059,13 @@ themselves so that none of them requires the commit to be actionable.
   `/dev/null` for the appended `--config /dev/null` was not measured; a failure there is a
   loud config error, not a write. **What would settle it:** run both once on a machine that
   has them. **Priority:** P3
+- **P8t and P8w hand the wrapper a raw `git rev-parse --absolute-git-dir`.** (0.47.0
+  scanner-trust branch, Codex in its `/review`, 2026-12-17) Git for Windows prints that as
+  `C:/…`, which layer 2 refuses, so both legs would fail under Git Bash; the reviewer recipe
+  converts it with `cygpath -u`. Not fixed because `test/gate-test.sh` runs on ubuntu only
+  (`.github/workflows/test.yml`; the Windows job runs `test/windows-hooks-test.sh`) and
+  already assumes Linux elsewhere (the P8s stub reads `/proc/self/ns/net`). **Revisit if**
+  `gate-test.sh` is ever run under Git Bash: convert both, as the recipe does. **Priority:** P3
 - **Reviewers read surrounding context from the working tree, which can differ from the
   reviewed commit.** (upstream-lenses spec §4.4, 2026-11-16) Since 0.31.0 every reviewer
   reviews the frozen `<BASE_SHA>...<HEAD_SHA>` diff, but a rubric that says "read the
@@ -2968,6 +2979,15 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   exception into the rule's headline. (2) Widen A25 to see `"$_py_path" -c` and
   `--entrypoint python3 … -c`, with a mutation check for each. (3) Replace the posture
   bullet's counts with the method, as that file advises. **Priority:** P3
+
+- **P8o failed once in 16 full runs of `test/gate-test.sh`.** (0.47.0 scanner-trust branch,
+  2026-12-17) The only defect was `[no 'tracked: -d.env' line]`: the recipe's FIRST output
+  line, which its loop prints with `printf` itself, before the wrapper or gitleaks runs; the
+  other three labels and every call-count check passed. The identical tree passed the next
+  four runs, and the failed run's captured output is gone, so the mechanism is not known.
+  The recipe merges stderr into stdout (`done 2>&1`), so a line written by another process
+  without a trailing newline is one candidate. **What would settle it:** have P8o print
+  `_p8o_out` on failure, then loop that leg until it fails again. **Priority:** P3
 
 ## Docs hygiene
 

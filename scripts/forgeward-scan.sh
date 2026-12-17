@@ -384,23 +384,35 @@ _apply_injection() {
 
 # trivy: allow-list the subcommand; the others pull from registries, start servers,
 # install code or take their target from the scanned repository. Misconfiguration scanning
-# (`config`, or `fs` with the misconfig scanner) fetches Terraform module sources from
-# hosts the scanned repo names and no trivy flag stops it, so it runs in a private network
-# namespace, and without one only the scanners the audit measured making no connection are
-# allowed.
-_csv_has() { # _csv_has <item> <comma-list>
-  local IFS=, i
-  for i in $2; do [ "$i" = "$1" ] && return 0; done
+# fetches Terraform module sources from hosts the scanned repo names and no trivy flag stops
+# it, so a scan this arm recognises as one runs in a private network namespace. Recognising
+# it is a list of spellings, and trivy honours more than the documented one (measured,
+# 0.74.0: the value `config`, the hidden `--security-checks` alias and both environment
+# variables all enabled it). So any scan left outside the namespace also gets the
+# no-connection scanner list appended unless the caller chose its own, and an appended list
+# wins over every one of those spellings. A caller's own list must hold only those
+# scanners, because repeated `--misconfig-scanners` flags are merged, not replaced.
+# An unknown or EMPTY item in that list makes trivy run every misconfiguration scanner,
+# Terraform included (measured, 0.74.0: `dockerfile,` and `helm,bogus` both scanned a .tf
+# file), so the lists are split by parameter expansion, which keeps a trailing empty item
+# and expands no glob. Word splitting drops the first and globs `*` against the scanned
+# repository's own file names.
+_FW_MS_SAFE="azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible"
+_csv_has() { # _csv_has <item> <comma-list>: every item, an empty one included
+  local rest="$2,"
+  while [ -n "$rest" ]; do
+    [ "${rest%%,*}" = "$1" ] && return 0
+    rest="${rest#*,}"
+  done
   return 1
 }
-_ms_bad() { # _ms_bad <comma-list>: 0 when empty or any item is off the no-network list
-  local IFS=, i
+_names_misconfig() { _csv_has misconfig "$1" || _csv_has config "$1"; }
+_ms_bad() { # _ms_bad <comma-list>: 0 when it is empty or any item is off the no-network list
+  local rest="$1,"
   [ -n "$1" ] || return 0
-  for i in $1; do
-    case "$i" in
-      azure-arm|cloudformation|dockerfile|helm|kubernetes|terraformplan-json|terraformplan-snapshot|ansible) ;;
-      *) return 0 ;;
-    esac
+  while [ -n "$rest" ]; do
+    _csv_has "${rest%%,*}" "$_FW_MS_SAFE" || return 0
+    rest="${rest#*,}"
   done
   return 1
 }
@@ -408,7 +420,8 @@ _trivy_arm() {
   local sub="${1:-}" a prev="" misconfig=0 n_ms=0 ms_bad=0
   case "$sub" in
     version|help|--version|-v|--help|-h) return 0 ;;
-    fs|filesystem) _csv_has misconfig "${TRIVY_SCANNERS:-}" && misconfig=1 ;;
+    fs|filesystem)
+      { _names_misconfig "${TRIVY_SCANNERS:-}" || _names_misconfig "${TRIVY_SECURITY_CHECKS:-}"; } && misconfig=1 ;;
     config|conf) misconfig=1 ;;
     *) reject "refusing 'trivy ${sub:-<no subcommand>}': the allowed subcommands are fs, filesystem, config, conf (plus version and help), and the subcommand must come FIRST. image/repo/rootfs/sbom/vm/k8s/server/client/plugin/module/registry and the rest pull from registries, start servers, install code or take their target from the scanned repository." ;;
   esac
@@ -418,22 +431,22 @@ _trivy_arm() {
   for a in "$@"; do
     [ "$a" = "--" ] && break
     case "$prev" in
-      --scanners) _csv_has misconfig "$a" && misconfig=1 ;;
+      --scanners|--security-checks) _names_misconfig "$a" && misconfig=1 ;;
       --misconfig-scanners) n_ms=$((n_ms+1)); _ms_bad "$a" && ms_bad=1 ;;
     esac
     case "$a" in
-      --scanners=*) _csv_has misconfig "${a#*=}" && misconfig=1 ;;
+      --scanners=*|--security-checks=*) _names_misconfig "${a#*=}" && misconfig=1 ;;
       --misconfig-scanners=*) n_ms=$((n_ms+1)); _ms_bad "${a#*=}" && ms_bad=1 ;;
     esac
     prev="$a"
   done
   _INJ=(--config /dev/null)
-  if [ "$misconfig" = 1 ]; then
-    if unshare -rn true >/dev/null 2>&1; then
-      _PRE=(unshare -rn)
-    elif [ "$n_ms" -lt 1 ] || [ "$ms_bad" = 1 ]; then
-      reject "refusing this trivy misconfiguration scan: it needs 'unshare -rn' (a private network namespace) and that is not available here. Terraform module sources are fetched from hosts the scanned repository chooses, and no trivy flag stops it. Pass '--misconfig-scanners azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible' (any subset of that list; every item must be on it), review the .tf files by hand, and name that gap in the report."
-    fi
+  if { [ "$misconfig" = 1 ] || [ "$n_ms" -ge 1 ]; } && unshare -rn true >/dev/null 2>&1; then
+    _PRE=(unshare -rn)
+  elif [ "$misconfig" = 1 ] && [ "$n_ms" -lt 1 ] || [ "$ms_bad" = 1 ]; then
+    reject "refusing this trivy misconfiguration scan: it needs 'unshare -rn' (a private network namespace) and that is not available here. Terraform module sources are fetched from hosts the scanned repository chooses, and no trivy flag stops it. Pass '--misconfig-scanners $_FW_MS_SAFE' (any subset of that list; every item must be on it), review the .tf files by hand, and name that gap in the report."
+  elif [ "$n_ms" -lt 1 ]; then
+    _INJ+=(--misconfig-scanners "$_FW_MS_SAFE")
   fi
 }
 
@@ -493,6 +506,11 @@ _zizmor_arm() {
   _PRE=(env -u GH_TOKEN -u GITHUB_TOKEN -u ZIZMOR_GITHUB_TOKEN)
 }
 
+# A missing tool is exit 127 before any arm below can refuse it: the reviewer reads 127 as
+# "not installed (skipped)", and a refusal there would send it round a loop for nothing.
+command -v "$tool" >/dev/null 2>&1 || {
+  printf 'forgeward-scan: %s not installed (skipped)\n' "$tool" >&2; exit 127; }
+
 case "$_tool_base" in
   trivy|trivy.exe)             _trivy_arm "$@" ;;
   gitleaks|gitleaks.exe)       _gl_arm ;;
@@ -504,9 +522,6 @@ esac
 # Untracked-set snapshot, so layer 3 can attribute what this run created.
 snap() { git -c core.quotepath=false status --porcelain --untracked-files=all 2>/dev/null | sed 's/^...//' | sort; }
 before="$(snap)"
-
-command -v "$tool" >/dev/null 2>&1 || {
-  printf 'forgeward-scan: %s not installed (skipped)\n' "$tool" >&2; exit 127; }
 
 ${_PRE[@]+"${_PRE[@]}"} "$tool" ${_ARGV[@]+"${_ARGV[@]}"}
 rc=$?

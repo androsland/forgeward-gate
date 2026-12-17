@@ -196,8 +196,10 @@ When invoked:
      trivy 0.74.0 with this exact invocation and no `--config`: a `trivy.yaml` `output:` key
      wrote the report to a path outside the repo, exit 0, empty stdout, and no word from the
      wrapper; with `format: template` the repository chose the contents as well. The wrapper
-     appends `--config /dev/null` as the last option rather than checking for the flag,
-     because a cuddled `-qcFILE` loads a config that no flag-matcher sees. With
+     appends `--config /dev/null` after every option you pass rather than checking for the
+     flag, because a cuddled `-qcFILE` loads a config that no flag-matcher sees. It also
+     appends a `--misconfig-scanners` list that leaves Terraform out, which changes nothing
+     on this vulnerability-only scan. With
      `--format json`, exit 0 and an empty stdout means the report went somewhere else: a
      gap, never a clean scan.
      **SINGLE quotes around that path, and the `--` before it, are both load-bearing —
@@ -613,8 +615,8 @@ When invoked:
      resolves or writes. Never run a package manager's own audit (`npm audit`,
      `yarn audit`, `pnpm audit`, `composer audit`) either: it loads the project's own
      configuration, and a project `.npmrc` can redirect the registry and expand
-     environment tokens into the request. osv-scanner and trivy are the only CVE sources;
-     with neither installed, state the gap.
+     environment tokens into the request. osv-scanner and trivy are the only CVE
+     scanners to run; with neither installed, follow the no-scanner rule below.
    - **Read osv-scanner's output by `source.path`, never by counting `results[]`.**
      The two do not have the same cardinality: two manifests came back as **three**
      entries, because a file whose transitive dependencies osv resolves gets a second

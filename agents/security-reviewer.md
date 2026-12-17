@@ -156,13 +156,15 @@ report, and the only remedy left is rotation. So:
   for that reason.
   - Dependency vulnerabilities, offline:
     ```bash
-    { forgeward-scan.sh trivy fs --config /dev/null --ignorefile /dev/null --disable-telemetry --skip-db-update --skip-java-db-update --offline-scan --skip-version-check --format json --scanners vuln --exit-code 0 --quiet .
+    { "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}/scripts/forgeward-scan.sh" trivy fs --config /dev/null --ignorefile /dev/null --disable-telemetry --skip-db-update --skip-java-db-update --offline-scan --skip-version-check --include-dev-deps --format json --scanners vuln --exit-code 0 --quiet .
       echo "trivy rc=$?" >&2; } | jq -c '{targets: ([.Results[]?] | length)}, (.Results[]? | .Target as $t | .Vulnerabilities[]? | {Target: $t, VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Severity})'
     echo "jq rc=$?"
     ```
     Read it the way the misconfiguration call below is read: no `targets` line means trivy
     printed no report, and is a gap however quiet the run looked; `trivy rc` other than 0 is
-    a failed run. Offline because this is a whole-tree secondary check: current advisories for the changed
+    a failed run. `--include-dev-deps` because trivy otherwise leaves development dependencies
+    out without a word (its help scopes the flag to npm, yarn and gradle; elsewhere they are a
+    named gap). Offline because this is a whole-tree secondary check: current advisories for the changed
     dependencies are supply-chain-reviewer's, which updates its own database. With no cached
     database trivy refuses `--skip-db-update` on a first run: report a named gap, and never
     retry online.
@@ -171,13 +173,13 @@ report, and the only remedy left is rotation. So:
     ```bash
     { "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}/scripts/forgeward-scan.sh" trivy config \
         --config /dev/null --ignorefile /dev/null --disable-telemetry --skip-check-update --skip-version-check \
-        --format json . 2> >(awk '/^(forgeward-scan|unshare): /{print;next} /Falling back to embedded checks/{print "trivy: falling back to embedded checks";next} /Failed to load module/{if(match($0,/loc="[^"]*"/))print "module not loaded: " substr($0,RSTART+5,RLENGTH-6);next} /\t(ERROR|FATAL)\t/{n++} END{if(n)print n " other trivy error line(s) withheld"}' >&2)
+        --format json . 2> >(awk '/^(forgeward-scan|unshare): /{print;next} /Falling back to embedded checks/{print "trivy: falling back to embedded checks";next} /Failed to load module/{if(match($0,/loc="[^"]*"/))print "module not loaded: " substr($0,RSTART+5,RLENGTH-6);else print "module not loaded: (trivy gave no location)";next} /\t(ERROR|FATAL)\t/{n++} END{if(n)print n " other trivy error line(s) withheld"}' >&2)
       echo "trivy rc=$?" >&2; } | jq -c '{targets: ([.Results[]?] | length)}, (.Results[]? | .Target as $t | .Misconfigurations[]? | {Target: $t, ID, Severity, Title, Resource: .CauseMetadata.Resource, StartLine: .CauseMetadata.StartLine, EndLine: .CauseMetadata.EndLine})'
     echo "jq rc=$?"
     ```
     The `awk` filter passes the wrapper's and `unshare`'s own messages, a fixed line when trivy
-    fell back to its embedded checks, the file and line range of each module that did not load,
-    and a count of other error lines, and nothing else. A run with no `targets` line printed no
+    fell back to its embedded checks, the file and line range of each module that did not load
+    (a fixed line where trivy gave none), and a count of other error lines, and nothing else. A run with no `targets` line printed no
     report, and is a gap. `trivy rc` other than 0 is a failed run, and so is a withheld error
     count you cannot account for. A `module not loaded:` line names a module that was not
     scanned. Where the wrapper refuses for lack of isolation (macOS, Git Bash, user namespaces
@@ -197,7 +199,7 @@ report, and the only remedy left is rotation. So:
 - **Gitleaks** for secrets — scan the **commit range**, never the filesystem:
   ```bash
   gd="$(git rev-parse --absolute-git-dir)"; case "$gd" in [A-Za-z]:*) gd="$(cygpath -u "$gd")" ;; esac
-  forgeward-scan.sh gitleaks git --log-opts="<BASE_SHA>..<HEAD_SHA>" --no-banner "$gd"
+  "${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}/scripts/forgeward-scan.sh" gitleaks git --log-opts="<BASE_SHA>..<HEAD_SHA>" --no-banner "$gd"
   ```
   `git` mode scans the patches in that range, so untracked files are structurally out of
   scope. The range has **two dots**: `git log A...B` is the symmetric difference, so three

@@ -2233,13 +2233,15 @@ p8s_refused() {
 # caller's own `--config` / cuddled `-c` stay in front of it, where pflag's last-wins rule
 # discards them. A matcher looking for `-c`/`--config` tokens would miss `-qcevil.yaml`.
 trv_bad=""
+_p8s_safe="azure-arm,cloudformation,dockerfile,helm,kubernetes,terraformplan-json,terraformplan-snapshot,ansible"
+_p8s_ms="--misconfig-scanners|$_p8s_safe"
 p8s_run trivy fs -q --format json -- some/path
-[ "$P8S_RC" = 0 ] && [ "$(p8s_argv)" = "fs|-q|--format|json|--config|/dev/null|--|some/path" ] \
+[ "$P8S_RC" = 0 ] && [ "$(p8s_argv)" = "fs|-q|--format|json|--config|/dev/null|$_p8s_ms|--|some/path" ] \
   || trv_bad="$trv_bad [fs: injection not before '--': $(p8s_argv)]"
 p8s_run trivy fs --format json .
-[ "$(p8s_argv)" = "fs|--format|json|.|--config|/dev/null" ] || trv_bad="$trv_bad [fs: injection not last: $(p8s_argv)]"
+[ "$(p8s_argv)" = "fs|--format|json|.|--config|/dev/null|$_p8s_ms" ] || trv_bad="$trv_bad [fs: injection not last: $(p8s_argv)]"
 p8s_run trivy filesystem -qcevil.yaml --config evil.yaml .
-[ "$(p8s_argv)" = "filesystem|-qcevil.yaml|--config|evil.yaml|.|--config|/dev/null" ] \
+[ "$(p8s_argv)" = "filesystem|-qcevil.yaml|--config|evil.yaml|.|--config|/dev/null|$_p8s_ms" ] \
   || trv_bad="$trv_bad [cuddled/explicit config not overridden by a trailing injected one: $(p8s_argv)]"
 for _c in 'image|alpine' 'plugin|install|x' '--quiet|fs|.' 'repo|x' 'rootfs|/' 'sbom|x' 'k8s|x' 'server' 'module|install' ''; do
   IFS='|' read -r -a _a <<< "$_c"
@@ -2262,16 +2264,25 @@ p8s_run trivy --version
 trn_bad=""
 if unshare -rn true 2>/dev/null; then
   _mine="$(readlink /proc/self/ns/net)"
-  for _c in 'config|.' 'conf|.' 'fs|--scanners|vuln,misconfig|.' 'fs|--scanners=misconfig|.'; do
+  # `config` as a value, the hidden `--security-checks` alias and TRIVY_SECURITY_CHECKS all
+  # enable the misconfig scanner on trivy 0.74.0 (measured), so each must reach the namespace.
+  for _c in 'config|.' 'conf|.' 'fs|--scanners|vuln,misconfig|.' 'fs|--scanners=misconfig|.' \
+            'fs|--scanners|config|.' 'fs|--scanners=vuln,config|.' 'fs|--security-checks|config|.' \
+            'fs|--security-checks=vuln,misconfig|.' 'fs|--misconfig-scanners|dockerfile|.'; do
     IFS='|' read -r -a _a <<< "$_c"
     p8s_run trivy "${_a[@]}"
     _ns="$(printf '%s\n' "$P8S_OUT" | sed -n 's/^NETNS=//p')"
     { [ "$P8S_RC" = 0 ] && [ -n "$_ns" ] && [ "$_ns" != "$_mine" ]; } \
       || trn_bad="$trn_bad [no private netns for '${_c//|/ }': '$_ns' vs '$_mine']"
   done
-  TRIVY_SCANNERS=vuln,misconfig p8s_run trivy fs .
-  _ns="$(printf '%s\n' "$P8S_OUT" | sed -n 's/^NETNS=//p')"
-  [ -n "$_ns" ] && [ "$_ns" != "$_mine" ] || trn_bad="$trn_bad [TRIVY_SCANNERS=misconfig: no private netns]"
+  # inside the namespace the scan keeps every misconfig scanner: no list is appended there
+  p8s_run trivy config .
+  case "|$(p8s_argv)|" in *"|--misconfig-scanners|"*) trn_bad="$trn_bad [a scan in the namespace still had the no-connection list appended]" ;; esac
+  for _e in TRIVY_SCANNERS=vuln,misconfig TRIVY_SCANNERS=config TRIVY_SECURITY_CHECKS=config TRIVY_SECURITY_CHECKS=vuln,misconfig; do
+    export "${_e?}"; p8s_run trivy fs .; unset "${_e%%=*}"
+    _ns="$(printf '%s\n' "$P8S_OUT" | sed -n 's/^NETNS=//p')"
+    [ -n "$_ns" ] && [ "$_ns" != "$_mine" ] || trn_bad="$trn_bad [$_e: no private netns]"
+  done
   # a plain vulnerability scan has no use for one: same namespace, and a wrapper that
   # always unshared would be hiding the legs above
   p8s_run trivy fs --scanners vuln,secret .
@@ -2298,8 +2309,41 @@ p8s_run trivy config --misconfig-scanners dockerfile --misconfig-scanners=terraf
 p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [one allowed occurrence hid a second, off-list one]"
 p8s_run trivy fs --scanners misconfig .
 p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [fs --scanners misconfig without a namespace was not refused]"
+for _c in 'fs|--scanners|config|.' 'fs|--security-checks|config|.' 'fs|--security-checks=vuln,misconfig|.'; do
+  IFS='|' read -r -a _a <<< "$_c"
+  p8s_run trivy "${_a[@]}"
+  p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad ['${_c//|/ }' without a namespace was not refused]"
+done
+export TRIVY_SECURITY_CHECKS=config; p8s_run trivy fs .; unset TRIVY_SECURITY_CHECKS
+p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [TRIVY_SECURITY_CHECKS=config without a namespace was not refused]"
+p8s_run trivy fs --scanners vuln --misconfig-scanners terraform .
+p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [an off-list --misconfig-scanners on a vuln scan without a namespace was not refused]"
+# trivy reads an empty or unknown item as EVERY scanner, Terraform included (measured,
+# 0.74.0), so a trailing comma, an empty value and a glob must each be refused. The glob leg
+# runs where `*` would expand to an allowed name, which word splitting would have accepted.
+for _v in 'dockerfile,' ',dockerfile' 'dockerfile,,helm' '' '*'; do
+  p8s_run trivy config --misconfig-scanners "$_v" .
+  p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [--misconfig-scanners '$_v' without a namespace was not refused]"
+  p8s_run trivy config "--misconfig-scanners=$_v" .
+  p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [--misconfig-scanners='$_v' without a namespace was not refused]"
+done
+mkdir -p "$P8S/globcwd/helm"; P8S_CWD="$P8S/globcwd"
+p8s_run trivy config --misconfig-scanners '*' .
+p8s_refused "Terraform module sources are fetched" || trn_bad="$trn_bad [a '*' that globs to an allowed name in the cwd was not refused]"
+P8S_CWD="$P8S"
 p8s_run trivy fs --scanners vuln .
 [ "$P8S_RC" = 0 ] || trn_bad="$trn_bad [a non-misconfig fs scan was refused for lack of a namespace]"
+# a scanner that is not installed is exit 127, "skipped", before an arm can refuse it
+_o="$( cd "$P8S_CWD" && PATH="$P8S_PATH" "$SCAN" "$P8S/absent/trivy" config . 2>&1 )"; _rc=$?
+{ [ "$_rc" = 127 ] && case "$_o" in *"not installed (skipped)"*) true ;; *) false ;; esac; } \
+  || trn_bad="$trn_bad [a missing trivy without a namespace was not exit 127 'not installed': rc=$_rc]"
+# the backstop: a scan the arm does not recognise as misconfig still ends with the list
+[ "$(p8s_argv)" = "fs|--scanners|vuln|.|--config|/dev/null|$_p8s_ms" ] \
+  || trn_bad="$trn_bad [a vuln scan outside the namespace did not end with the no-connection list: $(p8s_argv)]"
+# a caller's own allowed list is not widened: repeated --misconfig-scanners flags are merged
+p8s_run trivy config --misconfig-scanners dockerfile .
+[ "$(printf '%s\n' "$P8S_OUT" | grep -cx 'A:--misconfig-scanners')" = 1 ] \
+  || trn_bad="$trn_bad [the list was appended beside a caller's own, which trivy would merge: $(p8s_argv)]"
 P8S_PATH="$PATH"
 [ -z "$trn_bad" ] \
   && ok "forgeward-scan trivy: misconfiguration scans run in their own network namespace; without one they are refused unless every --misconfig-scanners item is on the no-network list" \
@@ -2347,8 +2391,12 @@ P8S_CWD="$P8T_GD"
 p8s_run gitleaks stdin --no-banner
 { [ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ]; } || glt_bad="$glt_bad [stdin from inside the git dir refused: $P8S_OUT]"
 P8S_CWD="$P8T/wt"
+git -C "$P8T/wt" add -- .gitleaksignore
 p8s_run gitleaks dir "$P8T/wt/.gitleaksignore"
-# a `dir <one tracked file>` does not read the cwd's .gitleaksignore (measured), so no source check applies
+# a `dir <one tracked file>` does not read the cwd's .gitleaksignore (measured), so no source
+# check applies; staged first, or layer 4's untracked-file refusal ends it before the arm runs
+{ [ "$P8S_RC" = 0 ] && [ "$P8S_RAN" = 1 ]; } \
+  || glt_bad="$glt_bad [dir <one tracked file> in a tree holding .gitleaksignore did not run: rc=$P8S_RC $P8S_OUT]"
 case "$P8S_OUT" in *"could suppress its own findings"*) glt_bad="$glt_bad [dir <file> got the source check]" ;; esac
 # fail closed: a copy of the wrapper whose rules/ lacks the report template
 P8T_TREE="$P8T/tree"; mkdir -p "$P8T_TREE/scripts" "$P8T_TREE/rules"
@@ -2422,6 +2470,30 @@ if command -v trivy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && unshare 
     [ -z "$trv2_bad" ] \
       && ok "forgeward-scan trivy: a repository trivy.yaml with an output: key writes nothing through the wrapper (the raw tool writes it) and the report arrives on stdout" \
       || nok "forgeward-scan trivy repo-config neutralisation (real binary)" "$trv2_bad"
+    # The backstop, real binary. The list the wrapper appends is DERIVED from a stub run, not
+    # copied, and applied by hand beside the hidden `--security-checks` alias: the wrapper
+    # now recognises that alias, and the backstop exists for a spelling it does not, so only
+    # trivy's own handling of the list can be shown here. Control: without the list the alias
+    # scans the Terraform file.
+    trv3_bad=""
+    p8s_run trivy fs --scanners vuln .
+    _p8v_safe="$(p8s_argv | sed -n 's/.*|--misconfig-scanners|\([^|]*\)$/\1/p')"
+    [ -n "$_p8v_safe" ] || trv3_bad="$trv3_bad [could not derive the appended list from the stub run: $(p8s_argv)]"
+    mkdir -p "$P8V/ms"
+    printf 'FROM alpine:3.19\nUSER root\n' > "$P8V/ms/Dockerfile"
+    printf 'resource "aws_s3_bucket" "b" {\n  bucket = "x"\n  acl    = "public-read"\n}\n' > "$P8V/ms/main.tf"
+    _mflags=(fs --security-checks config --config /dev/null --skip-db-update --skip-check-update --skip-version-check --disable-telemetry --quiet --format json)
+    _p8v_tg() { jq -c '[.Results[]? | select((.Misconfigurations // []) | length > 0) | .Target] | sort' 2>/dev/null; }
+    _ctl="$( cd "$P8V/ms" && TMPDIR="$P8V/tmp" trivy "${_mflags[@]}" . 2>/dev/null | _p8v_tg )"
+    [ "$_ctl" = '["Dockerfile","main.tf"]' ] \
+      || trv3_bad="$trv3_bad [control: --security-checks config did not flag both files ($_ctl), so this fixture no longer shows the alias reaching Terraform]"
+    if [ -n "$_p8v_safe" ]; then
+      _bs="$( cd "$P8V/ms" && TMPDIR="$P8V/tmp" trivy "${_mflags[@]}" --misconfig-scanners "$_p8v_safe" . 2>/dev/null | _p8v_tg )"
+      [ "$_bs" = '["Dockerfile"]' ] || trv3_bad="$trv3_bad [with the appended list trivy still flagged: $_bs]"
+    fi
+    [ -z "$trv3_bad" ] \
+      && ok "forgeward-scan trivy: the no-connection list the wrapper appends keeps Terraform out of a scan enabled by the hidden --security-checks alias (control: without it, main.tf is scanned)" \
+      || nok "forgeward-scan trivy misconfig backstop (real binary)" "$trv3_bad"
   else
     nok "forgeward-scan trivy repo-config neutralisation (real binary)" "could not create a scratch directory"
   fi
@@ -2456,8 +2528,8 @@ if command -v gitleaks >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
   printf '%s' "$P8W_OUT" | jq -e 'type == "array" and any(.[]; .RuleID == "aws-access-token")' >/dev/null 2>&1 \
     || glr_bad="$glr_bad [wrapper stdout is not a JSON array holding an aws-access-token record]"
   case "$P8W_OUT$(cat "$P8W_ERR")" in *"$_p8w_key"*) glr_bad="$glr_bad [the key's bytes reached the wrapper's output]" ;; esac
-  printf '%s' "$P8W_OUT" | jq -e 'all(.[]; (keys - ["RuleID","File","StartLine","Commit","Entropy","Fingerprint"]) == [])' >/dev/null 2>&1 \
-    || glr_bad="$glr_bad [a record carries a field outside the bundled template]"
+  printf '%s' "$P8W_OUT" | jq -e 'length > 0 and all(.[]; keys == (["RuleID","File","StartLine","Commit","Entropy","Fingerprint"] | sort))' >/dev/null 2>&1 \
+    || glr_bad="$glr_bad [no record, or a record whose fields are not exactly the bundled template's six]"
   P8W_OUT="$( cd "$P8W" && "$SCAN" gitleaks git --no-banner . 2>&1 )"; rc=$?
   { [ "$rc" = 2 ] && case "$P8W_OUT" in *"the scanned tree could suppress its own findings"*) true ;; *) false ;; esac; } \
     || glr_bad="$glr_bad [the work-tree source was not refused: rc=$rc]"
@@ -2483,7 +2555,7 @@ if command -v trivy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command 
   printf '%s\n' 'resource "aws_db_instance" "db" {' '  engine              = "mysql"' \
     "  password            = \"$_p8p_pw\"" '  publicly_accessible = true' '  storage_encrypted   = false' '}' \
     'module "net" {' "  source = \"git::https://$_p8p_ghp@git.example.invalid/o/net.git\"" '}' > "$P8X/main.tf"
-  printf '%s\n' '{"name":"x","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"x","version":"1.0.0","dependencies":{"lodash":"4.17.15"}},"node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"}}}' > "$P8X/package-lock.json"
+  printf '%s\n' '{"name":"x","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"x","version":"1.0.0","dependencies":{"lodash":"4.17.15"},"devDependencies":{"minimist":"1.2.5"}},"node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"},"node_modules/minimist":{"version":"1.2.5","dev":true,"resolved":"https://registry.npmjs.org/minimist/-/minimist-1.2.5.tgz"}}}' > "$P8X/package-lock.json"
   ( cd "$P8X" && git add -A && git commit -qm base ) >/dev/null 2>&1
   _p8x_tmp="$TMP/p8x-tmp"; mkdir -p "$_p8x_tmp"
   p8x_bad=""
@@ -2493,7 +2565,7 @@ if command -v trivy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command 
     || p8x_bad="$p8x_bad [could not extract the reviewer's trivy commands]"
   # stderr through a command substitution: the awk filter runs in a process substitution
   # the script does not wait for, and the pipe is what waits for its output (as P8q).
-  _e="$( cd "$P8X" && TMPDIR="$_p8x_tmp" PLUGIN_ROOT="$PLUGIN" PATH="$PLUGIN/scripts:$PATH" bash "$TMP/p8x-cfg.sh" 2>&1 >"$TMP/p8x-cfg.out" )"
+  _e="$( cd "$P8X" && TMPDIR="$_p8x_tmp" PLUGIN_ROOT="$PLUGIN" bash "$TMP/p8x-cfg.sh" 2>&1 >"$TMP/p8x-cfg.out" )"
   _o="$(cat "$TMP/p8x-cfg.out")"
   for _v in "$_p8p_pw" "$_p8p_ghp"; do
     case "$_o$_e" in *"$_v"*) p8x_bad="$p8x_bad [misconfig: printed a planted value]" ;; esac
@@ -2502,29 +2574,39 @@ if command -v trivy >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && command 
   grep -qF '"ID":"AWS-' <<< "$_o" || p8x_bad="$p8x_bad [misconfig: no misconfiguration record]"
   grep -qxF 'trivy rc=0' <<< "$_e" || p8x_bad="$p8x_bad [misconfig: no 'trivy rc=0' line]"
   [ "${_o##*$'\n'}" = 'jq rc=0' ] || p8x_bad="$p8x_bad [misconfig: stdout did not end in 'jq rc=0']"
-  _e="$( cd "$P8X" && TMPDIR="$_p8x_tmp" PLUGIN_ROOT="$PLUGIN" PATH="$PLUGIN/scripts:$PATH" bash "$TMP/p8x-vuln.sh" 2>&1 >"$TMP/p8x-vuln.out" )"
+  _e="$( cd "$P8X" && TMPDIR="$_p8x_tmp" PLUGIN_ROOT="$PLUGIN" bash "$TMP/p8x-vuln.sh" 2>&1 >"$TMP/p8x-vuln.out" )"
   _o="$(cat "$TMP/p8x-vuln.out")"
   [ "${_o##*$'\n'}" = 'jq rc=0' ] || p8x_bad="$p8x_bad [vuln: stdout did not end in 'jq rc=0']"
   if grep -qxF 'trivy rc=0' <<< "$_e"; then
     _p8x_db="cached database"
     grep -qE '^\{"targets":[1-9][0-9]*\}$' <<< "$_o" || p8x_bad="$p8x_bad [vuln: rc 0 with no non-zero targets line]"
     grep -qF '"PkgName":"lodash"' <<< "$_o" || p8x_bad="$p8x_bad [vuln: no lodash record from a lockfile pinning 4.17.15]"
+    # trivy leaves development dependencies out unless told otherwise (measured, 0.74.0)
+    grep -qF '"PkgName":"minimist"' <<< "$_o" || p8x_bad="$p8x_bad [vuln: no record for the development dependency minimist 1.2.5]"
   else
     # No cached database: the reading rule says no targets line, which is the named gap.
+    # Only that failure qualifies; a broken flag or a missing wrapper fails here.
     _p8x_db="no cached database"
     grep -q '"targets"' <<< "$_o" && p8x_bad="$p8x_bad [vuln: a failed run still printed a targets line]"
+    { grep -qxF 'trivy rc=1' <<< "$_e" && grep -qF -- '--skip-db-update cannot be specified on the first run' <<< "$_e"; } \
+      || p8x_bad="$p8x_bad [vuln: failed for a reason other than an uncached database]"
   fi
   # gitleaks: the reviewer's command against the git dir, with the range substituted. The
   # work tree gets a .gitleaksignore listing the finding, which a work-tree scan honours.
   _p8x_key="AKIA""QYLPMN5HGZTHHFPQ"
   ( cd "$P8X" && printf 'aws_access_key_id = "%s"\n' "$_p8x_key" > creds.txt && git add -A \
       && git commit -qm "add creds $_p8x_key" ) >/dev/null 2>&1
-  _fp="$( cd "$P8X" && gitleaks git --no-banner --redact -f json -r - "$(git rev-parse --absolute-git-dir)" 2>/dev/null | jq -r '.[0].Fingerprint // empty' )"
+  _fp="$( cd "$P8X" && gitleaks git --log-opts=HEAD~1..HEAD --no-banner --redact -f json -r - "$(git rev-parse --absolute-git-dir)" 2>/dev/null \
+          | jq -r '[.[] | select(.RuleID == "aws-access-token" and .File == "creds.txt")][0].Fingerprint // empty' )"
   if [ -n "$_fp" ]; then printf '%s\n' "$_fp" > "$P8X/.gitleaksignore"
-  else p8x_bad="$p8x_bad [gitleaks control: the raw scan found nothing to list]"; fi
+  else p8x_bad="$p8x_bad [gitleaks control: the raw scan found no aws-access-token in creds.txt to list]"; fi
+  # control: the raw tool pointed at the work tree honours that file, so the fixture is live
+  ( cd "$P8X" && gitleaks git --log-opts=HEAD~1..HEAD --no-banner --redact -f json -r - . 2>/dev/null ) \
+    | jq -e 'any(.[]; .RuleID == "aws-access-token" and .File == "creds.txt") | not' >/dev/null 2>&1 \
+    || p8x_bad="$p8x_bad [gitleaks control: a work-tree scan did not drop the listed finding, so this fixture shows nothing]"
   reviewer_fence '**Gitleaks** for secrets' | sed 's/<BASE_SHA>\.\.<HEAD_SHA>/HEAD~1..HEAD/' > "$TMP/p8x-gl.sh"
   grep -q 'HEAD~1..HEAD' "$TMP/p8x-gl.sh" || p8x_bad="$p8x_bad [could not extract the reviewer's gitleaks command]"
-  _o="$( cd "$P8X" && PATH="$PLUGIN/scripts:$PATH" bash "$TMP/p8x-gl.sh" 2>"$TMP/p8x-gl.err" )"
+  _o="$( cd "$P8X" && PLUGIN_ROOT="$PLUGIN" bash "$TMP/p8x-gl.sh" 2>"$TMP/p8x-gl.err" )"
   printf '%s' "$_o" | jq -e 'type == "array" and any(.[]; .RuleID == "aws-access-token")' >/dev/null 2>&1 \
     || p8x_bad="$p8x_bad [gitleaks: the work tree's .gitleaksignore suppressed the finding, or no JSON array]"
   case "$_o$(cat "$TMP/p8x-gl.err")" in *"$_p8x_key"*) p8x_bad="$p8x_bad [gitleaks: the key reached the output]" ;; esac
