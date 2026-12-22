@@ -439,6 +439,7 @@ fi
 cat > "$target" <<HOOK
 #!/usr/bin/env bash
 $marker_line — gates every pushed ref against its /forgeward:gate marker.
+# A push that adds only backlog notes (root TODOS.md, TODOS-DONE.md) needs no marker.
 # Enforces only in repos with 'git config forgeward.gate enabled'. Bypass: --no-verify
 exec "$enforcer" "\$@"
 HOOK

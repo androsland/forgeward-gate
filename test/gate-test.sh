@@ -3407,6 +3407,7 @@ legacy="$( cd "$RL"
         -U3 --diff-algorithm=myers --src-prefix=a/ --dst-prefix=b/ --ignore-submodules=none \
         --submodule=short "main...HEAD" -- ':(top)' ':(top,exclude)VERSION' \
         ':(top,exclude)CHANGELOG.md' ':(top,exclude)CHANGELOG' ':(top,exclude)TODOS.md' \
+        ':(top,exclude)TODOS-DONE.md' \
         ':(top,exclude)package.json' 2>/dev/null)"
   raw="$(git show "HEAD:package.json" 2>/dev/null)"
   if command -v jq >/dev/null 2>&1; then pp="$(printf '%s' "$raw" | jq -S -c -a '.version = "<<forgeward-gated>>"')"
@@ -3730,6 +3731,44 @@ v18_2="$(v18_push "$VEZ")"; v18_2rc=$?
   && ok "V18: with diff.external set, a binary replaced after the PASS is refused at push" \
   || nok "V18: an external differ hid a binary change after the PASS" \
          "reviewed=$v18_1rc:$v18_1 replaced=$v18_2rc:$v18_2"
+
+# V20: every excluded path is a FILE. Git reads a plain pathspec as a folder too, so code
+# under a folder of that name left the hash unchanged after a PASS (PRE-FIX control: red
+# with the plain names). Each row also requires that the file form stays excluded.
+VD="$TMP/vdirrepo"; mkrepo "$VD"; v20_bad=""; v20_n=0
+( cd "$VD" && echo a > a.js && git add -A && git commit -qm base && git branch -M main ) >/dev/null 2>&1
+for _x in VERSION CHANGELOG.md CHANGELOG TODOS.md TODOS-DONE.md package.json .claude-plugin/plugin.json .claude-plugin/marketplace.json .codex-plugin/plugin.json; do
+  v20_n=$((v20_n + 1))
+  ( cd "$VD" && git checkout -q -B vd main && mkdir -p "$_x" && echo 1 > "$_x/run.js" && git add -A && git commit -qm d ) >/dev/null 2>&1
+  _v1="$(cd "$VD" && "$HASH" main)"
+  ( cd "$VD" && echo 2 > "$_x/run.js" && git commit -qam e ) >/dev/null 2>&1
+  _v2="$(cd "$VD" && "$HASH" main)"
+  { [ -n "$_v1" ] && [ -n "$_v2" ] && [ "$_v1" != "$_v2" ]; } || v20_bad="$v20_bad folder:$_x"
+  case "$_x" in *.json) continue ;; esac   # manifests are hashed in Part 2, V1-V14
+  ( cd "$VD" && git checkout -q -B vd main && echo b > b.js && git add -A && git commit -qm b ) >/dev/null 2>&1
+  _v1="$(cd "$VD" && "$HASH" main)"
+  ( cd "$VD" && echo 1 > "$_x" && git add -A && git commit -qm f ) >/dev/null 2>&1
+  _v2="$(cd "$VD" && "$HASH" main)"
+  { [ -n "$_v1" ] && [ "$_v1" = "$_v2" ]; } || v20_bad="$v20_bad file:$_x"
+done
+# The bracket spelling is itself a legal name, and Git matches a pathspec literally before it
+# tries the wildcard, so a folder or a file called `TODOS.m[d]` must move the hash as well.
+for _x in 'VERSIO[N]' 'CHANGELOG.m[d]' 'CHANGELO[G]' 'TODOS.m[d]' 'TODOS-DONE.m[d]' 'package.jso[n]' '.claude-plugin/plugin.jso[n]' '.claude-plugin/marketplace.jso[n]' '.codex-plugin/plugin.jso[n]'; do
+  for _y in "$_x/run.js" "$_x"; do
+    v20_n=$((v20_n + 1))
+    ( cd "$VD" && git checkout -q -B vd main && echo b > b.js && git add -A && git commit -qm b ) >/dev/null 2>&1
+    _v0="$(cd "$VD" && "$HASH" main)"
+    ( cd "$VD" && mkdir -p "$(dirname "$_y")" && echo 1 > "$_y" && git add -A && git commit -qm d ) >/dev/null 2>&1
+    _v1="$(cd "$VD" && "$HASH" main)"
+    ( cd "$VD" && echo 2 > "$_y" && git commit -qam e ) >/dev/null 2>&1
+    _v2="$(cd "$VD" && "$HASH" main)"
+    { [ -n "$_v0" ] && [ -n "$_v1" ] && [ -n "$_v2" ] && [ "$_v0" != "$_v1" ] && [ "$_v1" != "$_v2" ]; } \
+      || v20_bad="$v20_bad bracket:$_y"
+  done
+done
+[ "$v20_n" = 27 ] && [ -z "$v20_bad" ] \
+  && ok "V20: code in a folder named like an excluded file moves the hash, and the file itself still does not" \
+  || nok "V20: an exclusion covers the wrong thing" "n=$v20_n$v20_bad"
 
 # V19: a binary file is `Binary files ... differ` plus its `index` line, and without
 # --full-index that line carries ABBREVIATED blob ids. Two blobs sharing a 7-hex prefix
@@ -6930,6 +6969,19 @@ done
 [ -z "$f11_fail" ] \
   && ok "F11: is_fresh and snapshot_is_fresh are byte-identical in gate-check.sh and pre-push.sh" \
   || nok "F11: the marker-snapshot functions drifted between the hooks" "failed:$f11_fail"
+
+# F11b: the notes-only decision is the other half of the same contract. Each hook has its
+# own copy, so a drift would let the reminder and the enforced hook disagree.
+f11b_fail=""
+for _fn in notes_only notes_only_branch; do
+  _fa="$(_fn_text "$PLUGIN/scripts/forgeward-gate-check.sh" "$_fn")"
+  _fb="$(_fn_text "$PLUGIN/scripts/forgeward-pre-push.sh" "$_fn")"
+  case "$_fa" in "$_fn() {"*) ;; *) f11b_fail="$f11b_fail $_fn:extraction" ;; esac
+  [ -n "$_fa" ] && [ "$_fa" = "$_fb" ] || f11b_fail="$f11b_fail $_fn:drift"
+done
+[ -z "$f11b_fail" ] \
+  && ok "F11b: notes_only and notes_only_branch are byte-identical in gate-check.sh and pre-push.sh" \
+  || nok "F11b: the backlog-notes functions drifted between the hooks" "failed:$f11b_fail"
 
 # F12: the reminder reads a marker ONCE. A scratch copy of scripts/ whose
 # forgeward-diff-hash.sh FIRST moves a prepared marker over a named one, THEN execs the

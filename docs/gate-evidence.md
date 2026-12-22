@@ -130,6 +130,24 @@ PLAN
   section. The local host and the gate skill sit a layer above and always
   pass one of the two: `--previous last` unless the run is fresh.
 
+### When no run starts
+
+Before a run exists, the skill and the local host ask
+`forgeward-pre-push.sh --covers <base-ref> <head>`, unless the run is `--fresh`. The push
+hook's own functions answer, so there is no second reader of a marker.
+
+* Exit 0 prints `COVERED=PASS REVIEWED_HEAD=<sha>`, `COVERED=STANDARD_PASS
+  REVIEWED_HEAD=<sha>` or `COVERED=NOTES`. Exit 1 prints `COVERED=no`, and so does every
+  error, a detached `HEAD`, a `<head>` that is not checked out, or a missing JSON tool.
+* `PASS` ends any profile. `STANDARD_PASS` ends only an explicit `--standard` run.
+* The marker must belong to the checked-out branch and name the same base ref.
+* `NOTES` means every commit since the base, since the remote's default branch, and every
+  commit the push would add, is a plain edit of root `TODOS.md` or `TODOS-DONE.md`.
+* It grants nothing. It writes no marker, run file, ledger entry, preflight record or
+  report, so the branch's next real run can still reuse earlier results.
+* It answers whether or not enforcement is switched on. It cannot see anything outside
+  the diff, such as an advisory published after the PASS. Use `--fresh` for that.
+
 ### Incremental reruns
 
 A rerun keeps the full current `base...HEAD` diff as the source of required

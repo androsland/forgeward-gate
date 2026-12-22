@@ -223,6 +223,24 @@ commit that was fixing it — a line number cannot survive its own fix.
   - **Cannot see:** a CI workflow change that alters how a public site is deployed,
     which leaves seo and accessibility reusable. Never narrow an impact class by
     extension alone (`DECISIONS.md`, 0.43.0).
+- **"Does this commit still need a gate?" is answered by the push hook's own functions,
+  through `forgeward-pre-push.sh --covers`, never by a second reader of a marker.** Every
+  doubt answers `no`, and its yes must never be one the hook or the reminder then refuses.
+  It writes nothing.
+- **The backlog-notes exemption (`notes_only`, byte-identical in both hooks, F11b) judges
+  each commit the push adds to its DESTINATION branch.** Never the net diff (added then
+  reverted code is still published), never the diff hash (it leaves out `VERSION` and
+  manifest versions, which can trigger a release), and never "on no branch of the remote"
+  (ungated code on `origin/wip` would reach `main` behind one notes commit). The two file
+  names are fixed in the scripts, never read from repository config. **Must not fire on**
+  `DECISIONS.md`, a nested `TODOS.md`, a merge or a mode change. **Cannot see** personal data
+  written into the notes.
+  The reminder and `--covers` also require everything since the default branch to be notes,
+  because no other local check sees a pull request being opened (N3).
+- **An exclusion in `forgeward-diff-hash.sh` must match a file and never a folder.** A plain
+  Git pathspec matches both, so each one ends in a one-letter bracket (`TODOS.m[d]`). Git still
+  tries that spelling literally first, so a second diff over the same list with `literal`
+  magic puts such paths back. Neither half works alone (V20).
 - **Version-field neutralization in `normalize_manifest` is per-manifest-path, never
   recursive.** A recursive strip removes `version` from dependency entries too, and the
   hash then stops noticing a dependency bump.
@@ -253,9 +271,9 @@ commit that was fixing it — a line number cannot survive its own fix.
   bullet below it exists to warn about, committed inside the correction to it.
   Swept `scripts/*.sh` and `ci/*.sh` when this was found — `hooks/` holds no shell, only
   `hooks.json`. Functions that exit **directly**: `die`, `reject`, `deny`,
-  `snapshot_manifest`. Functions that exit **transitively**, by calling one of those:
+  `covers_no`, `snapshot_manifest`. Functions that exit **transitively**, by calling one of those:
   `out_reject` and `_gl_target_guard` (→ `reject`), `require_blob` (→ `die`).
-  `snapshot_manifest` is the only one of those seven invoked inside a substitution; the
+  `snapshot_manifest` is the only one of those invoked inside a substitution; the
   rest are called directly, from `case` arms or `||` guards. Checked the other direction
   too — every function reached from inside a `$(…)` or `<(…)` was read, and
   `snapshot_manifest` is the only one that can exit. Where another sits near an `exit`,

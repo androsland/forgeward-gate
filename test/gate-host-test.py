@@ -182,7 +182,8 @@ class Host(unittest.TestCase):
             self.assertEqual("security" in report["plan"]["required"], profile == "full")
             self.assertIn("Scope disclosures — No routes", self.events)
             self.reply = lambda payload, evidence: (1, gate.encoded(evidence))
-            report = self.invoke("ERROR", runtime, profile=profile)
+            # Fresh, because this commit already has its PASS and would not be reviewed again.
+            report = self.invoke("ERROR", runtime, profile=profile, fresh=True)
             self.assertEqual(report["evidence_decision"], "PASS")
             self.assertIn("review exchange failed", str(report["reasons"]))
             gate.recompute(report, report["plan_id"])
@@ -318,7 +319,7 @@ class Host(unittest.TestCase):
         self.git("branch", "-m", "café")
         self.marker = self.marker.with_name("café.json")
         self.invoke("PASS")
-        self.invoke("PASS")
+        self.invoke("PASS", fresh=True)
 
         def once(line):
             if line.startswith("REPORT_SHA256") and self.marker.exists():
@@ -326,7 +327,7 @@ class Host(unittest.TestCase):
             self.events.append(line)
 
         with mock.patch.object(gate, "emit", side_effect=once):
-            report = self.invoke("ERROR")
+            report = self.invoke("ERROR", fresh=True)
         self.assertIn("stream closed", str(report["reasons"]))
 
     def test_unrelated_json_is_not_retained(self):
@@ -334,6 +335,83 @@ class Host(unittest.TestCase):
         report = self.invoke("INCOMPLETE")
         self.assertIsNone(report["evidence"])
         self.assertNotIn("private diagnostic", str(report))
+
+    def commit(self, path, text):
+        (self.repo / path).write_text(text)
+        self.git("add", path)
+        self.git("commit", "-qm", "change " + path)
+        self.head = self.git("rev-parse", "HEAD")
+        self.run_file = self.run_file.with_name(self.head)
+
+    def state(self):
+        """Every byte of gate state in the repository and the artifact directory."""
+        roots = sorted((self.repo / ".git").glob("forgeward*")) + [self.artifacts]
+        return {str(p): p.read_bytes() for root in roots for p in sorted(root.rglob("*")) if p.is_file()}
+
+    def covered(self, **kwargs):
+        """Run the host, require that it started nothing and changed no gate state."""
+        before = self.state()
+        self.events.clear()
+        self.assertEqual(host.run("codex", **kwargs), 0)
+        self.assertEqual(self.state(), before)
+        self.assertNotIn("scope", self.events)
+        self.assertFalse([line for line in self.events if line.startswith("RUN_DIR=")])
+        return self.events[-1]
+
+    def test_a_covered_commit_starts_no_run(self):
+        self.invoke("PASS", profile="full")
+        reviewed = self.git("rev-parse", "HEAD")
+        self.commit("TODOS.md", "later\n")
+        for profile in ("auto", "standard", "full"):
+            message = self.covered(profile=profile)
+            self.assertIn("already covered. PASS was given to " + reviewed, message)
+            self.assertIn("Use --fresh to review again.", message)
+            self.assertNotIn("vulnerability review", message)
+
+    def runs(self, **kwargs):
+        """Whether the host reached the client, which it only does in a real run."""
+        self.events.clear()
+        self.fail_scope = True
+        host.run("codex", **kwargs)
+        self.fail_scope = False
+        return "scope" in self.events
+
+    def test_fresh_reviews_a_covered_commit(self):
+        self.invoke("PASS", profile="full")
+        self.covered(profile="full")
+        self.assertTrue(self.runs(profile="full", fresh=True))
+
+    def test_code_after_a_pass_is_reviewed(self):
+        self.invoke("PASS", profile="full")
+        self.commit("more.py", "x = 1\n")
+        self.assertTrue(self.runs(profile="full"))
+
+    def test_a_standard_pass_covers_only_an_explicit_standard_run(self):
+        host.run("codex", profile="standard")
+        self.assertTrue(self.marker.exists())
+        self.assertIn("The vulnerability review, dependency advisories included, is missing.",
+                      self.covered(profile="standard"))
+        saved = self.marker.read_bytes()
+        authority = self.run_file.read_bytes()
+        for profile in ("auto", "full"):
+            self.assertTrue(self.runs(profile=profile))
+            self.marker.write_bytes(saved)
+            self.run_file.write_bytes(authority)
+
+    def test_backlog_notes_need_no_run(self):
+        self.git("checkout", "-qb", "notes", "main")
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.commit("TODOS.md", "only notes\n")
+        self.assertIn("only backlog notes changed. No gate is needed to push them.", self.covered())
+
+    def test_an_answer_the_host_does_not_know_is_reviewed(self):
+        for reply in ((0, b""), (0, b"COVERED=yes\n"), (0, b"COVERED=PASS REVIEWED_HEAD=main\n"),
+                      (1, b"COVERED=NOTES\n"), (0, b"COVERED=NOTES\nCOVERED=no\n")):
+            with mock.patch.object(gate, "helper_output", return_value=reply):
+                self.assertIsNone(host.already_covered(dict(base_ref="main", head=self.head, profile="full")))
+        for error in (OSError("cannot start"), ValueError("required local helper unavailable")):
+            with mock.patch.object(gate, "helper_output", side_effect=error):
+                self.assertIsNone(host.already_covered(dict(base_ref="main", head=self.head, profile="full")))
 
     def test_empty_diff_preserves_prior_run(self):
         self.git("branch", "-f", "main", self.head)

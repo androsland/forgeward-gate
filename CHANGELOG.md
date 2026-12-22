@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.48.0 — Unreleased
+
+### Added
+
+- **A gate that has nothing left to review stops at once.** When the branch already has a PASS
+  and only hash-excluded files changed since, the gate reports `already covered` and launches
+  nobody. It used to withdraw that PASS and review again. A `STANDARD_PASS` counts only for an
+  explicit `--standard` run, and `--fresh` always reviews. The push hook answers the question
+  itself through the new read-only `forgeward-pre-push.sh --covers <base-ref> <head>`.
+- **Backlog notes need no gate.** Both hooks allow a push when every commit it adds to the
+  destination branch is a plain edit of `TODOS.md` or `TODOS-DONE.md` at the repository root.
+  The credential scan still runs. `DECISIONS.md`, a nested `TODOS.md`, a merge, a mode change
+  and code that a later commit reverts all still need a gate. The in-editor reminder and
+  `--covers` also need everything since the default branch to be notes.
+- A PASS report with findings says which changes would need another gate.
+
+### Changed
+
+- `TODOS-DONE.md` at the repository root is left out of the marker hash, like `TODOS.md`. A
+  branch that already changed it re-gates once.
+
+### Security
+
+- **A folder named like an excluded file is no longer left out of the marker hash.** Git reads
+  a plain pathspec as a folder too, so code added under a root folder called `VERSION`,
+  `CHANGELOG`, `TODOS.md` or a manifest's name after a PASS did not make the PASS stale. The
+  hash of a repository without such a folder does not change.
+
 ## 0.47.0 — Unreleased
 
 ### Security

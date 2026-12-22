@@ -12,6 +12,7 @@
 # Contract: git passes `<remote-name> <remote-url>` as $1/$2 and, on stdin, one line
 # per ref being pushed: `<local-ref> <local-sha> <remote-ref> <remote-sha>`. We block
 # (exit 1) the whole push if ANY branch ref being pushed lacks a fresh STANDARD_PASS or PASS,
+# unless that ref adds only backlog notes to its destination (see notes_only),
 # or if Gitleaks finds a credential in the commits being published. The credential
 # scan runs for branch and tag updates whether or not a marker is fresh; deletions
 # publish no object and are skipped.
@@ -27,6 +28,9 @@
 # For an unbypassable boundary, gate the MERGE server-side (GitHub required checks +
 # branch protection — see /forgeward:ci-gate). This hook stops the common/accidental
 # ungated push, robustly, on the developer's machine.
+#
+# `--covers <base-ref> <head>` is the one other way to call this script: a read-only
+# question from the gate, answered on stdout whether or not enforcement is on.
 #
 # Fails OPEN only on missing tooling (no working jq/Python, no diff-hash script, or no
 # Gitleaks) — never wedge a push because the gate's own dependencies are absent. It
@@ -44,12 +48,15 @@ SCAN_WRAPPER="$here/forgeward-scan.sh"
 GITLEAKS_CONFIG="$here/../rules/gitleaks-pre-push.toml"
 GITLEAKS_IGNORE="$here/../rules/gitleaks-pre-push.ignore"
 
+covers_no() { echo "COVERED=no"; exit 1; }
+covers=0; [ "${1:-}" = --covers ] && covers=1
+
 # OPT-IN. This hook may live in a shared/global hooks dir (core.hooksPath), where it
 # runs for EVERY repo. Enforce only in repos that explicitly turned the gate on
 # (`git config forgeward.gate enabled`, set by the installer). Anywhere else: no-op.
-[ "$(git config --get forgeward.gate 2>/dev/null || true)" = "enabled" ] || exit 0
+[ "$covers" = 1 ] || [ "$(git config --get forgeward.gate 2>/dev/null || true)" = "enabled" ] || exit 0
 
-[ -x "$DIFF_HASH" ] || { echo "forgeward pre-push: diff-hash helper missing ($DIFF_HASH) — allowing push (gate not enforced)." >&2; exit 0; }
+[ -x "$DIFF_HASH" ] || { [ "$covers" = 1 ] && covers_no; echo "forgeward pre-push: diff-hash helper missing ($DIFF_HASH) — allowing push (gate not enforced)." >&2; exit 0; }
 
 _HAVE_JQ=0; _JQ_BIN=""; _probe=""
 if _JQ_BIN="$(command -v jq 2>/dev/null)" \
@@ -69,7 +76,7 @@ for _py_name in python3 python; do
     break
   fi
 done
-[ "$_HAVE_JQ" = 0 ] && [ -z "$_JSON_PY" ] && { echo "forgeward pre-push: no working jq/python3/python — allowing push (gate not enforced)." >&2; exit 0; }
+[ "$_HAVE_JQ" = 0 ] && [ -z "$_JSON_PY" ] && { [ "$covers" = 1 ] && covers_no; echo "forgeward pre-push: no working jq/python3/python — allowing push (gate not enforced)." >&2; exit 0; }
 
 # The twin of gate-check.sh's marker_get, and it had drifted from it in TWO ways.
 #
@@ -351,7 +358,127 @@ snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
   # Publish the tier only after checking this very same private snapshot.
   fresh_result="$result"
   fresh_security="$security"
+  # shellcheck disable=SC2034  # read only by forgeward-pre-push.sh --covers; both copies match
+  fresh_base="$base"
+  # shellcheck disable=SC2034  # as above
+  fresh_head="$(marker_get "$1" '.reviewed_head')" || return 1
 }
+
+# Backlog notes need no gate: `TODOS.md` and `TODOS-DONE.md` at the repository root. True
+# when every commit the push adds to the destination is a plain edit of those files and
+# nothing else. The list is fixed here and never read from the repository's config, which
+# the branch under review controls. Must not fire on `DECISIONS.md` (reviewers read it as
+# the record of rulings) or on a notes file in a subfolder. Cannot see personal data
+# written into the notes, nor what a commit message says.
+#
+# "Adds" is measured against the destination branch, not against every branch on the
+# remote: code sitting ungated on origin/wip would otherwise reach main behind one notes
+# commit. A new branch has no tip to measure from, so the remote's default branch stands
+# in, by its full ref name, because a tag called `origin/main` shadows the short one. An
+# existing destination must be an ancestor of the tip, or the push also drops commits.
+#
+# Commit by commit, never the net diff: code added and then reverted is still published.
+# Never the diff hash either, which leaves out VERSION and manifest versions, and those
+# can trigger a release. A merge, a root or an empty commit, a symlink, a mode change, a
+# deletion and any Git error all return 1, the ordinary marker check. So does a list Bash
+# cannot feed to its loop: a here-string can need a temporary file, and on a full disk the
+# loop would otherwise be skipped and nothing checked. So does a gate run started on <tip>:
+# with no PASS from it, that run is unfinished or it failed.
+#
+# The default branch is the one the last fetch saw. A separate push address may lead to a
+# repository holding other commits, so a new branch is refused there. Cannot see a default
+# branch rewound on the server since that fetch.
+# notes_only and notes_only_branch are byte-identical in forgeward-gate-check.sh and
+# forgeward-pre-push.sh; F11b in test/gate-test.sh fails when the copies drift.
+notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new branch>
+  local tip base="" main ref runs list commit parent extra changes meta path
+  # A replacement object changes what this machine reads, never what the push sends.
+  local -x GIT_NO_REPLACE_OBJECTS=1
+  tip="$(git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null)" || return 1
+  runs="$(common_git_dir)" || return 1
+  runs="$runs/forgeward-gate-runs/$tip"
+  if [ -e "$runs" ] || [ -L "$runs" ]; then return 1; fi
+  if [ -n "$3" ]; then
+    base="$(git rev-parse --verify --quiet "$3^{commit}" 2>/dev/null)" || return 1
+    git merge-base --is-ancestor "$base" "$tip" 2>/dev/null || return 1
+  else
+    [ -z "$(git config --get-all "remote.$2.pushurl" 2>/dev/null)" ] || return 1
+    ref="$(git symbolic-ref --quiet "refs/remotes/$2/HEAD" 2>/dev/null)" || ref=""
+    if [ -z "$ref" ]; then
+      # With no recorded default, `main` or `master` is one only when it is alone. Where
+      # both exist, the wrong guess would treat the other's missing commits as published.
+      main="$(git rev-parse --verify --quiet "refs/remotes/$2/main^{commit}" 2>/dev/null)" || main=""
+      base="$(git rev-parse --verify --quiet "refs/remotes/$2/master^{commit}" 2>/dev/null)" || base=""
+      if [ -n "$main" ] && [ -n "$base" ]; then return 1; fi
+      base="$main$base"
+    else
+      base="$(git rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)" || return 1
+    fi
+  fi
+  [ -n "$base" ] || return 1
+  list="$(git rev-list --parents "$base..$tip" 2>/dev/null)" || return 1
+  [ -n "$list" ] || return 1
+  while read -r commit parent extra; do
+    if [ -z "$parent" ] || [ -n "$extra" ]; then return 1; fi
+    # `.gitmodules` can hide a submodule bump from a diff that does not say otherwise.
+    changes="$(git diff-tree -r --raw --no-renames \
+      --ignore-submodules=none "$parent" "$commit" -- 2>/dev/null)" || return 1
+    [ -n "$changes" ] || return 1
+    while IFS=$'\t' read -r meta path; do
+      case "$path" in TODOS.md|TODOS-DONE.md) ;; *) return 1 ;; esac
+      case "$meta" in ':100644 100644 '*' M'|':000000 100644 '*' A') ;; *) return 1 ;; esac
+    done <<< "$changes" || return 1
+  done <<< "$list" || return 1
+  return 0
+}
+# The same question before a push exists: <branch> going to its own name on the remote Git
+# would push it to, as far as the last fetch knows. Where the user's push settings name
+# another destination, the two answers could differ, so that is a no. Everything since the
+# remote's default branch must be notes as well: this also answers for opening a pull request
+# from code pushed ungated earlier, and the enforced hook never sees a request being opened.
+# Cannot see a request aimed at a branch other than the default one.
+notes_only_branch() { # notes_only_branch <branch> <tip>
+  local remote dest
+  if [ -z "$1" ] || [ "$1" = HEAD ]; then return 1; fi
+  remote="$(git config --get "branch.$1.pushRemote" 2>/dev/null \
+    || git config --get remote.pushDefault 2>/dev/null \
+    || git config --get "branch.$1.remote" 2>/dev/null)"
+  # `.` is a branch that tracks a local one, which says nothing about where it is pushed.
+  case "$remote" in ''|.) remote=origin ;; esac
+  dest="$(git for-each-ref --format='%(push)' "refs/heads/$1" 2>/dev/null)" || return 1
+  case "$dest" in ''|"refs/remotes/$remote/$1") ;; *) return 1 ;; esac
+  dest="$(git rev-parse --verify --quiet "refs/remotes/$remote/$1^{commit}" 2>/dev/null)" || dest=""
+  notes_only "$2" "$remote" "" || return 1
+  [ -z "$dest" ] || notes_only "$2" "$remote" "$dest"
+}
+
+# --covers: would this push already be accepted, for <head> reviewed against <base-ref>?
+# The gate asks before it starts a run. It is answered HERE, by this hook's own functions,
+# because a second reader of a marker could call a commit covered that the hook then
+# refuses. It grants nothing and records nothing. Every doubt is `no`, which costs one
+# ordinary gate.
+#
+# It is stricter than the hook in two ways, so that its yes is never a dead end. It reads
+# only the checked-out branch's marker, because that is the one the reminder reads. And
+# NOTES needs both ranges to be notes: what the push adds to its destination, and
+# everything since <base-ref>, which is what the gate was asked about.
+if [ "$covers" = 1 ]; then
+  [ "$#" = 3 ] || covers_no
+  case "$2" in ''|-*) covers_no ;; esac
+  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" || covers_no
+  head="$(git rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null)" || covers_no
+  if [ "$branch" = HEAD ] || [ "$3" != "$head" ]; then covers_no; fi
+  if is_fresh "$branch" "$head" && [ "$fresh_base" = "$2" ]; then
+    printf 'COVERED=%s REVIEWED_HEAD=%s\n' "$fresh_result" "$fresh_head"
+    exit 0
+  fi
+  boundary="$(git merge-base "$2" "$head" 2>/dev/null)" || covers_no
+  [ -n "$boundary" ] || covers_no
+  notes_only "$head" "" "$boundary" || covers_no
+  notes_only_branch "$branch" "$head" || covers_no
+  echo "COVERED=NOTES"
+  exit 0
+fi
 
 blocked=()
 secret_findings=()
@@ -436,7 +563,10 @@ while read -r local_ref local_sha remote_ref remote_sha || [ -n "${remote_ref:-}
         *)
           printf 'forgeward: STANDARD_PASS only for %s @ %s. The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP.\n' "$remote_ref" "${local_sha:0:12}" >&2 ;;
       esac ;;
-    *) blocked+=("$rbranch @ ${local_sha:0:12}") ;;
+    *)
+      dest="$remote_sha"; is_zero_sha "$dest" && dest=""
+      notes_only "$local_sha" "${1:-origin}" "$dest" \
+        || blocked+=("$rbranch @ ${local_sha:0:12}") ;;
   esac
 done
 

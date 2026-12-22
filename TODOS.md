@@ -2423,6 +2423,35 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   previous build. Layers 1, 3 and 4 need no install. (PR #6, 2026-08-01)
   **Priority:** —
 
+- **A credential finding can be lost when Bash cannot write a temporary file.**
+  **Priority:** P3. (security review of 0.48.0, 2026-12-22.) `forgeward-pre-push.sh` reads the
+  scan's findings with `while read ... done <<< "$scan_out"`. Bash before 5.1 needs a temporary
+  file for every here-string, so on a full disk the loop is skipped, `secret_findings` stays
+  empty and the push is not refused by the scan. The marker check is unaffected. The same shape
+  in `notes_only` was fixed with `|| return 1` (N9). Fix: `|| scan_failures+=(...)` after that
+  loop, and a test under `ulimit -f 0` with an older Bash. Not measured: whether the scanner
+  itself would already have failed on that disk, which fails closed.
+
+- **The backlog-notes exemption: four small gaps left by the 0.48.0 gate.** **Priority:** P3.
+  (security, targeted and testing reviews of 0.48.0, 2026-12-22, all Low.) Each `notes_only`
+  change goes in both hooks.
+  - A new branch is refused when `remote.<name>.pushurl` is set, but not when
+    `url.<base>.pushInsteadOf` or a second `url` sends the push elsewhere. The other repository
+    can then receive default-branch commits it lacks, with no marker. It needs the user's own Git
+    config (reproduced by the security reviewer). Fix: refuse unless the `git remote get-url
+    --push --all` list equals the single fetch address, with a case beside N8's `pushurl` one.
+  - Only the pushed tip's run file is read. A gate that failed on a notes commit stops counting
+    once another notes commit sits on top. Fix: refuse when any commit in the range has a run file
+    and no current PASS, or say in the comment that only the tip counts.
+  - No test adds a notes file that did not exist before (status `A`), so dropping that arm would
+    go unnoticed.
+  - No test shows the reminder still denies on a detached `HEAD` holding only notes.
+- **Two wording gaps from the same review.** **Priority:** P4. (maintainability review of 0.48.0,
+  2026-12-22.) `skills/gate/SKILL.md`'s note on files that need no new gate should say the ones at
+  the repository root, and name `CHANGELOG.md`. The comment in `test/dual-client-test.sh` on the
+  host's shared sentences claims every one is pinned, but the missing-vulnerability-review
+  sentence is not: add it to both lists.
+
 ## Housekeeping
 
 - **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`
@@ -3241,6 +3270,14 @@ never about `master`.**
 Pass 4 (2026-08-18) cleared the deferral the 0.13.0 entry recorded: that split was held
 back deliberately so a four-figure prose diff would not bury a script change, and it
 shipped on its own branch instead.
+
+- **A gate that would change nothing does not start, and backlog notes need no gate.**
+  (0.48.0, branch `feat/already-covered`, 2026-12-22.) Retires the P2 "Build the "already
+  covered" check" from the same day's rerun measurements. `forgeward-pre-push.sh --covers`
+  answers from the hook's own functions, and the skill and the host ask it before they
+  withdraw a PASS. Both hooks let through a push that adds only root `TODOS.md` or
+  `TODOS-DONE.md` edits, judged commit by commit against the destination branch. Changes-only
+  reviews were measured and rejected (`DECISIONS.md`).
 
 - **The branch under review no longer configures the gate's own scanners.** (0.47.0,
   branch `fix/reviewer-scanner-trust`, 2026-12-17.) Retires four `## Reviewers` entries from

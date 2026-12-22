@@ -76,7 +76,8 @@ own passing verdict, including when its rubric finds no applicable changes.
 Report an out-of-scope verdict as such. Never infer a verdict from silence.
 
 **Reruns are incremental by default.** Accept `--fresh` beside the profile flag:
-it makes this run launch every required reviewer. Without it, Step 2b asks the
+it makes this run launch every required reviewer, even when Step 0 would find the
+commit already covered. Without it, Step 2b asks the
 engine to reuse earlier complete passes the latest finished run on this branch
 recorded, where the changes since then cannot affect them. Also choose `--fresh`
 yourself when this branch changes how a publicly reachable site is built or
@@ -193,6 +194,33 @@ Decide "nothing to gate" from the **diff**, never from branch names. If
 the publish boundary `<base>`." Being *on* the base branch is not that condition: a base
 branch with unpushed commits resolves `<base>` to `origin/<base>`, and those unpushed
 commits are exactly what needs reviewing.
+
+**Ask whether this commit already has its answer.** Skip this with `--fresh`. Otherwise
+run it now, before the probes and before Step 2a withdraws anything:
+
+```bash
+"<forgeward-root>/scripts/forgeward-pre-push.sh" --covers "<base>" "<HEAD_SHA>"
+```
+
+It is read-only and it is the push hook's own judgement. Never answer this question by
+reading a marker yourself. Read the one line it prints:
+
+- `COVERED=PASS REVIEWED_HEAD=<sha>`: stop under every profile, and report
+  `forgeward gate: already covered. PASS was given to <sha>, and nothing it reviews has changed since. No reviewers ran. Use --fresh to review again.`
+- `COVERED=STANDARD_PASS REVIEWED_HEAD=<sha>`: stop only when the operator chose
+  `--standard`, with the same report naming `STANDARD_PASS`, followed by
+  `The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full where it can run.`
+  Under auto or full, go on to Step 1: the vulnerability review gets its chance.
+- `COVERED=NOTES`: every commit changes only `TODOS.md` or `TODOS-DONE.md` at the
+  repository root. Stop, and report
+  `forgeward gate: only backlog notes changed. No gate is needed to push them. /ship still needs one: run it with --fresh.`
+  When the user also asked for the `/ship` workflow, go on to Step 1 instead: it adds a
+  version bump, and that commit needs a marker.
+- `COVERED=no`, anything else, or a command that was denied or failed: go on to Step 1.
+
+A covered stop is not a review and writes nothing: no marker, no run, no report. It
+counts as this gate's PASS for Step 3's hand-off rules, and the push hook still decides
+on its own.
 
 ## Step 1 — Scope the diff (which surfaces does it touch?)
 
@@ -995,6 +1023,12 @@ happened. When either is `refused`, use the first line below; otherwise, when ei
 `The vulnerability review could not run here (known unavailable). Run /forgeward:gate --full where it can.`
 
 In Codex, also give the native invocation `$gate --full` for that review.
+
+When this run's report has findings, add this after the result, whichever tier it is:
+
+`These notes do not block. Any change other than TODOS.md, TODOS-DONE.md, CHANGELOG or a version bump needs a new gate. Fix the ones worth fixing together, in one commit, or record them in TODOS.md, which keeps this PASS.`
+
+It states a cost and leaves the choice to the user. Never advise skipping a fix.
 
   Then hand off only with specific user authorization for the gstack `/ship` workflow.
   A request to run Forgeward or prepare to publish permits the gate only. A push-only
