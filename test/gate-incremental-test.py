@@ -836,7 +836,7 @@ class Incremental(Repo):
         self.assertTrue(present, "H1 compares with the 0.42.1 engine at {}, which this clone lacks: "
                         "run git fetch --unshallow".format(H1_COMMIT))
         listing = subprocess.check_output(
-            ["git", "-C", str(ROOT), "ls-tree", "-r", H1_COMMIT, "--", "scripts", "agents"],
+            ["git", "-C", str(ROOT), "ls-tree", "-r", H1_COMMIT, "--", "scripts"],
             env=self.env).decode().splitlines()
         self.assertGreater(len(listing), 10)
         for line in listing:
@@ -846,6 +846,14 @@ class Incremental(Repo):
             path.write_bytes(subprocess.check_output(
                 ["git", "-C", str(ROOT), "show", H1_COMMIT + ":" + name], env=self.env))
             path.chmod(0o755 if meta.startswith("100755") else 0o644)
+        # Both engines read today's rubric files, as in gate-auto-test.py's AutoByteIdentity.
+        # A plan records each rubric's sha256, so an old engine reading its own commit's
+        # rubrics would fail on every rubric edit, whatever the engines do.
+        rubrics = sorted((ROOT / "agents").glob("*-reviewer.md"))
+        self.assertGreater(len(rubrics), 10)
+        (old / "agents").mkdir(parents=True, exist_ok=True)
+        for source in rubrics:
+            (old / "agents" / source.name).write_bytes(source.read_bytes())
         legacy = [sys.executable, "-I", "-B", "-S", str(old / "scripts/forgeward-gate.py")]
         # Compared where the policy agrees: 0.45.0 changed a standard plan that requires
         # supply-chain on purpose, and gate-auto-test.py's AutoByteIdentity pins that change.

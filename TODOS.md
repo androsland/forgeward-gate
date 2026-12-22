@@ -2521,10 +2521,11 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   `<3>WSL (…) ERROR: UtilAcceptVsock:273: accept4 failed 110`: the Windows binary never
   answered, so no assertion was reached. The unchanged tree passed all 40 on the next
   run. Because `npm test` chains suites with `&&`, the flake also hid the result of every
-  suite after it, the parity suite included. Seen on one run, 2026-12-16; the output
+  suite after it, the parity suite included. First seen on one run, 2026-12-16; the output
   points at the host's interop, not the hooks. Decide whether the suite should report an interop failure as
   a skip with its own message rather than as a failed assertion, without letting a real
-  hook failure pass for one. **Priority:** P3
+  hook failure pass for one. **Seen again 2026-12-22 (0.48.1):** two of four runs failed one
+  publish-guard case each, a different case each time, with the same WSL error. **Priority:** P3
 
 - **`test/dual-client-test.sh` pins the release version as a literal, so every bump
   hand-edits an assertion whose stated property is agreement, not value.** (surfaced by
@@ -3338,7 +3339,9 @@ shipped on its own branch instead.
   prose outside the checklists keeps wording that upstream dropped; "Forgeward's own reviewer
   prose keeps wording upstream dropped" under `## Reviewers` lists it. The drift script now lists
   only `audit`, whose upstream is gone: "Decide whether `/forgeward:audit` keeps its ported
-  phases" under `## Deep-audit axis`.
+  phases" under `## Deep-audit axis`. The re-port also broke `gate-incremental-test.py`'s
+  comparison with the 0.42.1 engine, which gave that engine its own commit's rubrics and so
+  failed on any rubric edit. Both engines now read today's rubrics.
 
 - **A gate that would change nothing does not start, and backlog notes need no gate.**
   (0.48.0, branch `feat/already-covered`, 2026-12-22.) Retires the P2 "Build the "already
