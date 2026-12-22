@@ -1466,10 +1466,13 @@ pp "$R" "$P44FIN"
 git -C "$R" checkout -q main >/dev/null 2>&1
 
 # =============================================================================
-# N1..N7 -- backlog notes, and C1..C9 -- `--covers`. One repository, driven through the
+# N1..N9 -- backlog notes, and C1..C9 -- `--covers`. One repository, driven through the
 # enforced hook, the fast reminder and the read-only question the gate asks, because the
 # three must agree: a "no gate is needed" the hook then refuses is a dead end.
 # =============================================================================
+# The answers depend on push settings, so the user's own Git config must not reach them.
+QHOME="$TMP/qhome"; mkdir -p "$QHOME"; q_home="${HOME-}"; q_xdg="${XDG_CONFIG_HOME-}"
+export HOME="$QHOME" XDG_CONFIG_HOME="$QHOME"
 CHECK="$PLUGIN/scripts/forgeward-gate-check.sh"
 Q="$TMP/notes"; git init -q "$Q"
 git -C "$Q" config user.email t@t.t; git -C "$Q" config user.name t
@@ -1494,8 +1497,10 @@ qpush() { # qpush [<remote-sha>] [<destination-branch>]: the enforced hook on HE
 qpassed() { qpush "$@"; [ "$RC" = 0 ]; }
 # Refused for the missing gate, not for some unrelated failure.
 qrefused() { qpush "$@"; [ "$RC" = 1 ] && case "$OUT" in *"have not passed /forgeward:gate"*) true ;; *) false ;; esac; }
-qremind() { printf '{"cwd":"%s","tool_input":{"command":"git push origin HEAD"}}' "$Q" | "$CHECK" pretooluse; }
-qreminded() { REM="$(qremind)"; case "$REM" in *'"permissionDecision": "deny"'*"has not passed /forgeward:gate"*) true ;; *) false ;; esac; }
+qremind() { # qremind [<command>]
+  printf '{"cwd":"%s","tool_input":{"command":"%s"}}' "$Q" "${1:-git push origin HEAD}" | "$CHECK" pretooluse
+}
+qreminded() { REM="$(qremind "$@")"; case "$REM" in *'"permissionDecision": "deny"'*"has not passed /forgeward:gate"*) true ;; *) false ;; esac; }
 qcovers() { # qcovers <base-ref> [<head>]: sets CRC and COUT (stdout only)
   COUT="$(cd "$Q" && "$PREPUSH" --covers "$1" "${2:-$(qhead)}" 2>/dev/null </dev/null)"; CRC=$?
 }
@@ -1512,7 +1517,7 @@ qstate() { # every byte of gate state, by path
 
 # N1: a branch that only ever changed the two notes files, never gated.
 qbranch notes; qadd TODOS.md one; qadd TODOS-DONE.md two
-if qpassed && [ -z "$(qremind)" ] && qnotes origin/main; then
+if qpassed && [ -z "$(qremind)" ] && [ -z "$(qremind 'gh pr create --fill')" ] && qnotes origin/main; then
   ok "N1: a never-gated branch changing only TODOS.md and TODOS-DONE.md -> both hooks allow, --covers says NOTES"
 else nok "N1: notes-only branch" "rc=$RC out=$OUT rem=$(qremind) covers=${CRC:-}:${COUT:-}"; fi
 
@@ -1550,6 +1555,10 @@ git -C "$Q" checkout -q -f main
 qbranch n2-rm; qadd TODOS.md x; git -C "$Q" rm -q TODOS-DONE.md; git -C "$Q" commit -qm rm; n2 deletion
 qbranch n2-empty; qadd TODOS.md x; git -C "$Q" commit -q --allow-empty -m empty; n2 empty-commit
 qbranch n2-nothing; n2 nothing-published
+git -C "$Q" checkout -q --orphan n2-orphan; git -C "$Q" rm -rqf . ; qadd TODOS.md x
+[ "$(git -C "$Q" rev-list --parents HEAD | wc -w | tr -d ' ')" = 1 ] || n2_bad="$n2_bad [orphan:fixture]"
+n2 orphan-branch
+git -C "$Q" checkout -q -f main
 # .gitmodules is branch content, and `ignore = all` hides a bump from an ordinary diff.
 qbranch n2-sub-base
 printf '[submodule "s"]\n\tpath = s\n\turl = ./s\n\tignore = all\n' > "$Q/.gitmodules"
@@ -1575,15 +1584,17 @@ git -C "$Q" config --unset diff.relative; git -C "$Q" checkout -q -f main
 
 # N3: "published" is measured against the branch being UPDATED. A colleague's ungated
 # branch is already on the remote; one notes commit on top of it must not carry that code
-# to main. Pushed back to that same branch, only the notes are new.
+# to main. Pushed back to that same branch, only the notes are new, and the enforced hook
+# allows it. The reminder also answers for opening a pull request, which would carry that
+# code and which the enforced hook never sees, so it asks for a gate, as --covers does.
 qbranch wip; qadd a.js ungated; wip="$(qhead)"
 git -C "$Q" update-ref refs/remotes/origin/wip "$wip"; qadd TODOS.md x
 qpassed "$wip" && n3_same=1 || n3_same=0
 qrefused "$QMAIN" main && n3_main=1 || n3_main=0
 qrefused "$ZERO" fresh-name && n3_new=1 || n3_new=0
-n3_rem="$(qremind)"
-[ "$n3_same$n3_main$n3_new" = 111 ] && [ -z "$n3_rem" ] && qno origin/main \
-  && ok "N3: notes on an already-pushed ungated branch -> allowed back to it, refused to main or a new branch, and the gate still reviews the branch" \
+qreminded && qreminded 'gh pr create --fill' && qreminded 'glab mr create' && n3_rem=1 || n3_rem=0
+[ "$n3_same$n3_main$n3_new$n3_rem" = 1111 ] && qno origin/main \
+  && ok "N3: notes on an already-pushed ungated branch -> allowed back to it, refused to main, a new branch or a pull request, and the gate still reviews the branch" \
   || nok "N3: unreviewed code reached another branch behind a notes commit" "same=$n3_same main=$n3_main new=$n3_new rem=$n3_rem covers=${COUT:-}"
 
 # N4: a forced push that drops the destination's commits is not an addition of notes.
@@ -1601,9 +1612,16 @@ git -C "$Q" update-ref -d refs/remotes/origin/rewind
 # N5: a gate run started on this commit is a request for its verdict. No PASS, no push.
 qbranch gated-notes; qadd TODOS.md x
 ( cd "$Q" && "$WRITE" --revoke "$(qhead)" ) >/dev/null 2>&1
-qrefused && qreminded && qno origin/main \
+qrefused && qreminded && qno origin/main && n5_run=1 || n5_run=0
+# A run file that is a dangling link cannot be read, which is not the same as no run.
+qbranch linked-run; qadd TODOS.md linked   # not N5's text: the same commit would share its run
+qpassed && n5_ctl=1 || n5_ctl=0
+ln -s "$TMP/no-such-run" "$QCOMMON/forgeward-gate-runs/$(qhead)"
+qrefused && qreminded && qno origin/main && n5_link=1 || n5_link=0
+rm -f "$QCOMMON/forgeward-gate-runs/$(qhead)"
+[ "$n5_run$n5_ctl$n5_link" = 111 ] \
   && ok "N5: a notes commit whose own gate run did not pass -> refused" \
-  || nok "N5: notes overrode an unfinished gate run" "rc=$RC covers=${COUT:-}"
+  || nok "N5: notes overrode an unfinished gate run" "run=$n5_run control=$n5_ctl link=$n5_link"
 
 # N6: names that shadow the remote's default branch, and a remote with no known default.
 qbranch shadow; qadd a.js code; git -C "$Q" tag origin/main; qadd TODOS.md x
@@ -1622,12 +1640,14 @@ git -C "$Q" tag -d origin/main >/dev/null
 qbranch old-default; qadd a.js unmerged; git -C "$Q" update-ref refs/remotes/origin/main HEAD
 git -C "$Q" update-ref refs/remotes/origin/master "$QMAIN"; qadd TODOS.md x
 qrefused && qreminded && n6_both=1 || n6_both=0
+git -C "$Q" update-ref -d refs/remotes/origin/main
+git -C "$Q" update-ref refs/remotes/origin/master HEAD~1; qpassed && n6_master=1 || n6_master=0
 git -C "$Q" update-ref refs/remotes/origin/main "$QMAIN"
 git -C "$Q" update-ref -d refs/remotes/origin/master
 git -C "$Q" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-[ "$n6_tag$n6_rem$n6_alone$n6_tag2$n6_both" = 11111 ] \
+[ "$n6_tag$n6_rem$n6_alone$n6_tag2$n6_both$n6_master" = 111111 ] \
   && ok "N6: a tag named origin/main, an unknown remote, or an ambiguous default branch cannot move the boundary" \
-  || nok "N6: boundary resolution" "tag=$n6_tag remote=$n6_rem alone=$n6_alone tag2=$n6_tag2 both=$n6_both"
+  || nok "N6: boundary resolution" "tag=$n6_tag remote=$n6_rem alone=$n6_alone tag2=$n6_tag2 both=$n6_both master=$n6_master"
 
 # N8: push settings that send this branch to another name. The enforced hook sees the real
 # destination; --covers cannot promise it, so it must not say NOTES.
@@ -1635,6 +1655,8 @@ qbranch topic; topic="$(qhead)"; git -C "$Q" update-ref refs/remotes/origin/topi
 qbranch ahead-main; qadd a.js merged; git -C "$Q" update-ref refs/remotes/origin/main HEAD
 qbranch renamed ahead-main; qadd TODOS.md x
 qnotes origin/main && n8_ctl=1 || n8_ctl=0
+# Asked about an older base, the same branch carries the code between the two.
+qno origin/topic && n8_base=1 || n8_base=0
 git -C "$Q" config push.default upstream
 git -C "$Q" config branch.renamed.remote origin; git -C "$Q" config branch.renamed.merge refs/heads/topic
 git -C "$Q" config remote.origin.url /nonexistent.git
@@ -1642,10 +1664,51 @@ git -C "$Q" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
 qrefused "$topic" topic && n8_hook=1 || n8_hook=0
 qno origin/main && qreminded && n8_no=1 || n8_no=0
 git -C "$Q" config --unset push.default; git -C "$Q" config --remove-section remote.origin
+git -C "$Q" config --unset branch.renamed.merge
+# A branch tracking a local one is still pushed to origin. The next two settings send it to
+# a remote nothing is known about, and a separate push address may hold other commits than
+# the ones the last fetch saw.
+git -C "$Q" config branch.renamed.remote .; qnotes origin/main && n8_dot=1 || n8_dot=0
+n8_set=""
+for k in branch.renamed.pushRemote remote.pushDefault; do
+  git -C "$Q" config "$k" fork
+  qno origin/main && qreminded || n8_set="$n8_set [$k]"
+  git -C "$Q" config --unset "$k"
+done
+qpassed || n8_set="$n8_set [pushurl:control]"
+git -C "$Q" config remote.origin.pushurl /elsewhere.git
+qrefused && qreminded && qno origin/main || n8_set="$n8_set [pushurl]"
+git -C "$Q" config --remove-section remote.origin
 git -C "$Q" update-ref refs/remotes/origin/main "$QMAIN"
-[ "$n8_ctl$n8_hook$n8_no" = 111 ] \
+[ "$n8_ctl$n8_base$n8_hook$n8_no$n8_dot" = 11111 ] && [ -z "$n8_set" ] \
   && ok "N8: a branch configured to push to another name -> --covers and the reminder do not promise NOTES" \
-  || nok "N8: a promised push the hook refuses" "control=$n8_ctl hook=$n8_hook no=$n8_no"
+  || nok "N8: a promised push the hook refuses" "control=$n8_ctl base=$n8_base hook=$n8_hook no=$n8_no dot=$n8_dot$n8_set"
+
+# N9: Bash writes a large here-string to a temporary file. When it cannot, the loop reading
+# it never runs, and "nothing found" is not "only notes". One commit with a long file list
+# and one long run of commits, because each is read by its own loop. The wide commit is not the
+# last one read, or the outer loop's own status would answer for the inner one.
+n9_push() { # the enforced hook on HEAD, unable to write a file of any size
+  OUT="$(cd "$Q" && trap '' XFSZ && ulimit -f 0 && printf 'refs/heads/x %s refs/heads/x %s\n' "$(qhead)" "$ZERO" \
+    | FORGEWARD_SECRET_SCAN=skip "$PREPUSH" origin /nonexistent.git 2>&1)"; RC=$?
+  [ "$RC" = 1 ] && case "$OUT" in *"have not passed /forgeward:gate"*) true ;; *) false ;; esac
+}
+( trap '' XFSZ; ulimit -f 0; env bash -c 'read -r x <<< "$(printf "%0200000d" 0)"' ) 2>/dev/null \
+  && n9_fix=0 || n9_fix=1   # the fixture must really break a here-string of this size
+qbranch n9-wide; qadd TODOS.md wide; n9_blob="$(git -C "$Q" rev-parse HEAD:a.js)"
+awk -v b="$n9_blob" 'BEGIN { for (i = 0; i < 1500; i++) printf "100644 %s\tcode/%080d.js\n", b, i }' \
+  | git -C "$Q" update-index --add --index-info
+git -C "$Q" commit -qm wide; n9_push && n9_wide=1 || n9_wide=0
+git -C "$Q" checkout -q -f main
+{ printf 'commit refs/heads/n9-long\ncommitter t <t@t.t> 1700000000 +0000\ndata 1\nc\nfrom %s\nM 100644 inline a.js\ndata 5\ncode\n\n' "$QMAIN"
+  awk 'BEGIN { for (i = 1; i <= 1500; i++) printf "commit refs/heads/n9-long\ncommitter t <t@t.t> 1700000000 +0000\ndata 1\nn\nM 100644 inline TODOS.md\ndata %d\n%d\n\n", length(i) + 1, i }'
+} | git -C "$Q" fast-import --quiet
+git -C "$Q" checkout -q n9-long; n9_count="$(git -C "$Q" rev-list --count main..HEAD)"
+n9_push && n9_long=1 || n9_long=0
+git -C "$Q" checkout -q -f main
+[ "$n9_fix$n9_wide$n9_long:$n9_count" = 111:1501 ] \
+  && ok "N9: a here-string Bash cannot write -> refused, never read as notes only" \
+  || nok "N9: an unread list was treated as notes" "fixture=$n9_fix wide=$n9_wide long=$n9_long count=$n9_count"
 
 # N7: the credential scan is independent of the notes exemption.
 qbranch leak; qadd TODOS.md "$PAT"
@@ -1682,7 +1745,12 @@ for f in a.js DECISIONS.md sub/TODOS.md; do
   qadd "$f" more
   { qno origin/main && qrefused; } || c3_bad="$c3_bad [$f:$COUT rc=$RC]"
 done
-[ -z "$c3_bad" ] && ok "C3: code, DECISIONS.md or a nested TODOS.md after a PASS -> not covered, and refused" \
+qbranch c3-dependency feat
+cp "$QCOMMON/forgeward-gate-markers/feat.json" "$QCOMMON/forgeward-gate-markers/c3-dependency.json"
+printf '{"name":"q","version":"1.0.0","dependencies":{"left-pad":"1.0.0"}}\n' > "$Q/package.json"
+git -C "$Q" commit -qam dependency
+{ qno origin/main && qrefused; } || c3_bad="$c3_bad [dependency:$COUT rc=$RC]"
+[ -z "$c3_bad" ] && ok "C3: code, a dependency, DECISIONS.md or a nested TODOS.md after a PASS -> not covered, and refused" \
   || nok "C3: a change that needs review was covered" "$c3_bad"
 git -C "$Q" checkout -q feat
 
@@ -1717,6 +1785,13 @@ c6="$(cd "$Q" && PATH="$BARE" "$PREPUSH" --covers origin/main "$(qhead)" 2>/dev/
 [ "$c6" = "1:COVERED=no" ] \
   && ok "C6: neither jq nor python3 -> COVERED=no" || nok "C6: missing JSON tools" "$c6"
 
+# C10: no diff-hash helper beside the hook. It fails open there too; this answer must not.
+C10="$TMP/covers-nohash"; mkdir -p "$C10"; cp "$PREPUSH" "$C10/forgeward-pre-push.sh"
+c10="$(cd "$Q" && "$C10/forgeward-pre-push.sh" --covers origin/main "$(qhead)" 2>/dev/null </dev/null)"; c10="$?:$c10"
+qcovers origin/main
+[ "$c10" = "1:COVERED=no" ] && [ "$CRC" = 0 ] \
+  && ok "C10: no diff-hash helper -> COVERED=no" || nok "C10: missing helper" "$c10 control=$CRC"
+
 # C7: a later gate run started on the commit itself, then on the reviewed commit.
 qbranch c7 feat; qgate full privacy,compliance,security; qadd TODOS.md x
 qcovers origin/main; c7_ctl="$CRC"
@@ -1746,6 +1821,8 @@ qcovers origin/main
 [ "$COUT" = "COVERED=PASS REVIEWED_HEAD=$C9" ] && qpassed \
   && ok "C9: a VERSION-only commit after a PASS -> covered, as the hook allows it" || nok "C9: version bump" "$COUT rc=$RC"
 git -C "$Q" checkout -q main
+export HOME="$q_home"
+if [ -n "$q_xdg" ]; then export XDG_CONFIG_HOME="$q_xdg"; else unset XDG_CONFIG_HOME; fi
 
 [ "$CAPTURE_LEAK" = 0 ] \
   && ok "all captured hook stdout/stderr and the bypass log omit the planted credential value" \

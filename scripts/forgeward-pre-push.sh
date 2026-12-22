@@ -12,6 +12,7 @@
 # Contract: git passes `<remote-name> <remote-url>` as $1/$2 and, on stdin, one line
 # per ref being pushed: `<local-ref> <local-sha> <remote-ref> <remote-sha>`. We block
 # (exit 1) the whole push if ANY branch ref being pushed lacks a fresh STANDARD_PASS or PASS,
+# unless that ref adds only backlog notes to its destination (see notes_only),
 # or if Gitleaks finds a credential in the commits being published. The credential
 # scan runs for branch and tag updates whether or not a marker is fresh; deletions
 # publish no object and are skipped.
@@ -379,8 +380,14 @@ snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
 # Commit by commit, never the net diff: code added and then reverted is still published.
 # Never the diff hash either, which leaves out VERSION and manifest versions, and those
 # can trigger a release. A merge, a root or an empty commit, a symlink, a mode change, a
-# deletion and any Git error all return 1, the ordinary marker check. So does a gate run
-# started on <tip>: with no PASS from it, that run is unfinished or it failed.
+# deletion and any Git error all return 1, the ordinary marker check. So does a list Bash
+# cannot feed to its loop: a here-string can need a temporary file, and on a full disk the
+# loop would otherwise be skipped and nothing checked. So does a gate run started on <tip>:
+# with no PASS from it, that run is unfinished or it failed.
+#
+# The default branch is the one the last fetch saw. A separate push address may lead to a
+# repository holding other commits, so a new branch is refused there. Cannot see a default
+# branch rewound on the server since that fetch.
 # notes_only and notes_only_branch are byte-identical in forgeward-gate-check.sh and
 # forgeward-pre-push.sh; F11b in test/gate-test.sh fails when the copies drift.
 notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new branch>
@@ -395,6 +402,7 @@ notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new 
     base="$(git rev-parse --verify --quiet "$3^{commit}" 2>/dev/null)" || return 1
     git merge-base --is-ancestor "$base" "$tip" 2>/dev/null || return 1
   else
+    [ -z "$(git config --get-all "remote.$2.pushurl" 2>/dev/null)" ] || return 1
     ref="$(git symbolic-ref --quiet "refs/remotes/$2/HEAD" 2>/dev/null)" || ref=""
     if [ -z "$ref" ]; then
       # With no recorded default, `main` or `master` is one only when it is alone. Where
@@ -419,13 +427,16 @@ notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new 
     while IFS=$'\t' read -r meta path; do
       case "$path" in TODOS.md|TODOS-DONE.md) ;; *) return 1 ;; esac
       case "$meta" in ':100644 100644 '*' M'|':000000 100644 '*' A') ;; *) return 1 ;; esac
-    done <<< "$changes"
-  done <<< "$list"
+    done <<< "$changes" || return 1
+  done <<< "$list" || return 1
   return 0
 }
 # The same question before a push exists: <branch> going to its own name on the remote Git
 # would push it to, as far as the last fetch knows. Where the user's push settings name
-# another destination, the two answers could differ, so that is a no.
+# another destination, the two answers could differ, so that is a no. Everything since the
+# remote's default branch must be notes as well: this also answers for opening a pull request
+# from code pushed ungated earlier, and the enforced hook never sees a request being opened.
+# Cannot see a request aimed at a branch other than the default one.
 notes_only_branch() { # notes_only_branch <branch> <tip>
   local remote dest
   if [ -z "$1" ] || [ "$1" = HEAD ]; then return 1; fi
@@ -437,7 +448,8 @@ notes_only_branch() { # notes_only_branch <branch> <tip>
   dest="$(git for-each-ref --format='%(push)' "refs/heads/$1" 2>/dev/null)" || return 1
   case "$dest" in ''|"refs/remotes/$remote/$1") ;; *) return 1 ;; esac
   dest="$(git rev-parse --verify --quiet "refs/remotes/$remote/$1^{commit}" 2>/dev/null)" || dest=""
-  notes_only "$2" "$remote" "$dest"
+  notes_only "$2" "$remote" "" || return 1
+  [ -z "$dest" ] || notes_only "$2" "$remote" "$dest"
 }
 
 # --covers: would this push already be accepted, for <head> reviewed against <base-ref>?

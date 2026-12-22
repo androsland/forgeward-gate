@@ -12,7 +12,8 @@
 - **Backlog notes need no gate.** Both hooks allow a push when every commit it adds to the
   destination branch is a plain edit of `TODOS.md` or `TODOS-DONE.md` at the repository root.
   The credential scan still runs. `DECISIONS.md`, a nested `TODOS.md`, a merge, a mode change
-  and code that a later commit reverts all still need a gate.
+  and code that a later commit reverts all still need a gate. The in-editor reminder and
+  `--covers` also need everything since the default branch to be notes.
 - A PASS report with findings says which changes would need another gate.
 
 ### Changed

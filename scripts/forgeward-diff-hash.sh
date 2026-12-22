@@ -174,10 +174,13 @@ snapshot_manifest() { # snapshot_manifest <path> <mode>
 # the cosmetic bookkeeping files, as exact root paths: lockfiles, source, and a NESTED
 # package.json all stay in.
 #
-# EACH EXCLUSION ENDS IN A ONE-LETTER BRACKET, and that is what makes it a file. Git reads
-# a plain pathspec as a folder too, so `TODOS.md` also excluded `TODOS.md/run.js`, and code
-# added there after the PASS left the hash unchanged (V20). A pathspec with a wildcard must
-# match the whole path.
+# EACH EXCLUSION ENDS IN A ONE-LETTER BRACKET, so that it is a file. Git reads a plain
+# pathspec as a folder too: `TODOS.md` also excludes `TODOS.md/run.js`, and code added there
+# after a PASS would leave the hash unchanged (V20). As a wildcard, a pathspec must match the
+# whole path. But Git compares every pathspec LITERALLY first, folder reading included, so
+# the bracket form still excludes a path really called `TODOS.m[d]`, or anything under a
+# folder of that name. The second diff puts exactly those paths back. It is empty, and adds
+# nothing to the hash, unless such a path changed.
 #
 # ROOT-RELATIVE, WHEREVER IT IS CALLED FROM. Every pathspec carries `top` magic. A bare
 # `.` is the caller's cwd, so a gate run from a subdirectory stored a hash of that
@@ -209,24 +212,25 @@ snapshot_manifest() { # snapshot_manifest <path> <mode>
 #   - the function text in hunk headers, which a `diff.<driver>.xfuncname` in user config
 #     supplies for a driver the branch's `.gitattributes` selects.
 #   - output that differs between git versions (a gate and a push on different gits).
-diff_part="$(GIT_DIFF_OPTS='' git \
+pinned_diff() { # pinned_diff <pathspec...>
+  GIT_DIFF_OPTS='' git \
   -c diff.relative=false -c diff.noprefix=false -c diff.mnemonicPrefix=false \
   -c diff.suppressBlankEmpty=false -c diff.interHunkContext=0 \
   -c diff.indentHeuristic=false -c core.quotePath=true \
   diff --no-ext-diff --no-textconv --full-index --no-color --no-renames -U3 \
   --diff-algorithm=myers --src-prefix=a/ --dst-prefix=b/ \
   --ignore-submodules=none --submodule=short \
-  "${base}...${tip}" -- ':(top)' \
-  ':(top,exclude)VERSIO[N]' \
-  ':(top,exclude)CHANGELOG.m[d]' \
-  ':(top,exclude)CHANGELO[G]' \
-  ':(top,exclude)TODOS.m[d]' \
-  ':(top,exclude)TODOS-DONE.m[d]' \
-  ':(top,exclude)package.jso[n]' \
-  ':(top,exclude).claude-plugin/plugin.jso[n]' \
-  ':(top,exclude).claude-plugin/marketplace.jso[n]' \
-  ':(top,exclude).codex-plugin/plugin.jso[n]' \
-  2>/dev/null)" || {
+  "${base}...${tip}" -- "$@" 2>/dev/null
+}
+excluded=() literal=()
+for _path in 'VERSIO[N]' 'CHANGELOG.m[d]' 'CHANGELO[G]' 'TODOS.m[d]' 'TODOS-DONE.m[d]' \
+  'package.jso[n]' '.claude-plugin/plugin.jso[n]' '.claude-plugin/marketplace.jso[n]' \
+  '.codex-plugin/plugin.jso[n]'; do
+  excluded+=(":(top,exclude)$_path")
+  literal+=(":(top,literal)$_path")
+done
+{ diff_part="$(pinned_diff ':(top)' "${excluded[@]}")" \
+  && literal_part="$(pinned_diff "${literal[@]}")"; } || {
   # A failed diff (no merge base, a bad ref, a missing blob) would otherwise leave this
   # part empty and hash as the EMPTY diff, which any later code on the pair matches.
   printf 'forgeward-diff-hash: git diff %s...%s failed; refusing to hash an empty diff\n' \
@@ -278,5 +282,6 @@ payload="${diff_part}"$'\n''--FORGEWARD-PKG--'$'\n'"${pkg_part}"
 [ -n "$plugin_part" ] && payload="${payload}"$'\n''--FORGEWARD-PLUGIN--'$'\n'"${plugin_part}"
 [ -n "$market_part" ] && payload="${payload}"$'\n''--FORGEWARD-MARKET--'$'\n'"${market_part}"
 [ -n "$codex_plugin_part" ] && payload="${payload}"$'\n''--FORGEWARD-CODEX-PLUGIN--'$'\n'"${codex_plugin_part}"
+[ -n "$literal_part" ] && payload="${payload}"$'\n''--FORGEWARD-LITERAL--'$'\n'"${literal_part}"
 
 printf '%s\n' "$payload" | sha256sum | awk '{print $1}'

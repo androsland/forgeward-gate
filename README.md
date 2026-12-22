@@ -46,14 +46,17 @@ changes how a public site is deployed. The rules are in
 [`docs/gate-evidence.md`](docs/gate-evidence.md#incremental-reruns).
 
 **A gate that has nothing left to review stops at once.** When the branch already has a
-PASS and only `TODOS.md`, `TODOS-DONE.md`, `CHANGELOG*` or a version changed since, the gate
+PASS and only `TODOS.md`, `TODOS-DONE.md`, `CHANGELOG.md`, `CHANGELOG` or a version changed
+since (at the repository root), the gate
 says `already covered` and launches nobody. A `STANDARD_PASS` counts only for an explicit
 `--standard` run. `--fresh` reviews again anyway.
 
 **Backlog notes need no gate.** A push goes through without a marker when every commit it
 adds to the destination branch is a plain edit of `TODOS.md` or `TODOS-DONE.md` at the
 repository root. The credential scan still runs. Any other file, a merge, or a new branch
-that also carries unmerged code needs a gate as before, and so does `DECISIONS.md`.
+that also carries unmerged code needs a gate as before, and so does `DECISIONS.md`. The
+in-editor reminder asks for more: everything since the default branch must be notes, because
+it also answers for opening a pull request.
 
 ### Permissions and authorization
 

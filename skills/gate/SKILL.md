@@ -209,7 +209,7 @@ reading a marker yourself. Read the one line it prints:
   `forgeward gate: already covered. PASS was given to <sha>, and nothing it reviews has changed since. No reviewers ran. Use --fresh to review again.`
 - `COVERED=STANDARD_PASS REVIEWED_HEAD=<sha>`: stop only when the operator chose
   `--standard`, with the same report naming `STANDARD_PASS`, followed by
-  `The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full ASAP.`
+  `The vulnerability review, dependency advisories included, is missing. Run /forgeward:gate --full where it can run.`
   Under auto or full, go on to Step 1: the vulnerability review gets its chance.
 - `COVERED=NOTES`: every commit changes only `TODOS.md` or `TODOS-DONE.md` at the
   repository root. Stop, and report

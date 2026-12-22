@@ -141,8 +141,8 @@ hook's own functions answer, so there is no second reader of a marker.
   error, a detached `HEAD`, a `<head>` that is not checked out, or a missing JSON tool.
 * `PASS` ends any profile. `STANDARD_PASS` ends only an explicit `--standard` run.
 * The marker must belong to the checked-out branch and name the same base ref.
-* `NOTES` means every commit since the base, and every commit the push would add, is a
-  plain edit of root `TODOS.md` or `TODOS-DONE.md`.
+* `NOTES` means every commit since the base, since the remote's default branch, and every
+  commit the push would add, is a plain edit of root `TODOS.md` or `TODOS-DONE.md`.
 * It grants nothing. It writes no marker, run file, ledger entry, preflight record or
   report, so the branch's next real run can still reuse earlier results.
 * It answers whether or not enforcement is switched on. It cannot see anything outside

@@ -231,7 +231,8 @@ alternatives move to `DECISIONS.md` when the design is accepted.
 
 ## As built
 
-Six points are stricter than the design above. Each closes a case found while building.
+Eight points are stricter than the design above. Each closes a case found while building or
+in review.
 
 - **"Published" means added to the destination branch**, not absent from every branch of the
   remote. Otherwise code sitting ungated on `origin/wip`, plus one notes commit, could be
@@ -247,5 +248,14 @@ Six points are stricter than the design above. Each closes a case found while bu
 - **`--covers` reads only the checked-out branch's marker.** The enforced hook also accepts a
   sibling branch's marker at the same commit, but the in-editor reminder does not, so a yes
   would send the user round in a circle.
+- **The reminder and `--covers` need everything since the default branch to be notes**, not
+  only what the push adds. The reminder also answers for opening a pull request, which the
+  enforced hook never sees, and that request would carry code pushed ungated earlier. The
+  enforced hook still allows notes back onto such a branch.
+- **A new branch is refused when the remote has a separate push address**, because the
+  default branch the last fetch saw may not be the one the push lands beside.
 
 The notes message also says that `/ship` still needs a gate, because its hook does.
+
+The mutation in the last row of the proof table was run: with `--covers` always answering
+yes, the "not covered" cases fail (N2 to N5, N8, C3 to C8 and C10).

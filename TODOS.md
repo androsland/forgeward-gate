@@ -2423,6 +2423,15 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   previous build. Layers 1, 3 and 4 need no install. (PR #6, 2026-08-01)
   **Priority:** —
 
+- **A credential finding can be lost when Bash cannot write a temporary file.**
+  **Priority:** P3. (security review of 0.48.0, 2026-12-22.) `forgeward-pre-push.sh` reads the
+  scan's findings with `while read ... done <<< "$scan_out"`. Bash before 5.1 needs a temporary
+  file for every here-string, so on a full disk the loop is skipped, `secret_findings` stays
+  empty and the push is not refused by the scan. The marker check is unaffected. The same shape
+  in `notes_only` was fixed with `|| return 1` (N9). Fix: `|| scan_failures+=(...)` after that
+  loop, and a test under `ulimit -f 0` with an older Bash. Not measured: whether the scanner
+  itself would already have failed on that disk, which fails closed.
+
 ## Housekeeping
 
 - **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`

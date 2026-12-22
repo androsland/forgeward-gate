@@ -67,7 +67,7 @@ def already_covered(scope):
                "changed since. No reviewers ran. Use --fresh to review again.").format(result, reviewed)
     if result != "PASS":
         message += ("\nThe vulnerability review, dependency advisories included, is missing. "
-                    "Run /forgeward:gate --full ASAP.")
+                    "Run /forgeward:gate --full where it can run.")
     return message
 
 

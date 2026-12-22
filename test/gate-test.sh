@@ -3751,7 +3751,22 @@ for _x in VERSION CHANGELOG.md CHANGELOG TODOS.md TODOS-DONE.md package.json .cl
   _v2="$(cd "$VD" && "$HASH" main)"
   { [ -n "$_v1" ] && [ "$_v1" = "$_v2" ]; } || v20_bad="$v20_bad file:$_x"
 done
-[ "$v20_n" = 9 ] && [ -z "$v20_bad" ] \
+# The bracket spelling is itself a legal name, and Git matches a pathspec literally before it
+# tries the wildcard, so a folder or a file called `TODOS.m[d]` must move the hash as well.
+for _x in 'VERSIO[N]' 'CHANGELOG.m[d]' 'CHANGELO[G]' 'TODOS.m[d]' 'TODOS-DONE.m[d]' 'package.jso[n]' '.claude-plugin/plugin.jso[n]' '.claude-plugin/marketplace.jso[n]' '.codex-plugin/plugin.jso[n]'; do
+  for _y in "$_x/run.js" "$_x"; do
+    v20_n=$((v20_n + 1))
+    ( cd "$VD" && git checkout -q -B vd main && echo b > b.js && git add -A && git commit -qm b ) >/dev/null 2>&1
+    _v0="$(cd "$VD" && "$HASH" main)"
+    ( cd "$VD" && mkdir -p "$(dirname "$_y")" && echo 1 > "$_y" && git add -A && git commit -qm d ) >/dev/null 2>&1
+    _v1="$(cd "$VD" && "$HASH" main)"
+    ( cd "$VD" && echo 2 > "$_y" && git commit -qam e ) >/dev/null 2>&1
+    _v2="$(cd "$VD" && "$HASH" main)"
+    { [ -n "$_v0" ] && [ -n "$_v1" ] && [ -n "$_v2" ] && [ "$_v0" != "$_v1" ] && [ "$_v1" != "$_v2" ]; } \
+      || v20_bad="$v20_bad bracket:$_y"
+  done
+done
+[ "$v20_n" = 27 ] && [ -z "$v20_bad" ] \
   && ok "V20: code in a folder named like an excluded file moves the hash, and the file itself still does not" \
   || nok "V20: an exclusion covers the wrong thing" "n=$v20_n$v20_bad"
 
