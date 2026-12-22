@@ -235,6 +235,8 @@ commit that was fixing it — a line number cannot survive its own fix.
   names are fixed in the scripts, never read from repository config. **Must not fire on**
   `DECISIONS.md`, a nested `TODOS.md`, a merge or a mode change. **Cannot see** personal data
   written into the notes.
+- **An exclusion in `forgeward-diff-hash.sh` must match a file and never a folder.** A plain
+  Git pathspec matches both, so each one ends in a one-letter bracket (`TODOS.m[d]`, V20).
 - **Version-field neutralization in `normalize_manifest` is per-manifest-path, never
   recursive.** A recursive strip removes `version` from dependency entries too, and the
   hash then stops noticing a dependency bump.

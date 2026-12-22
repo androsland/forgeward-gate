@@ -47,7 +47,10 @@ def already_covered(scope):
     The push hook answers, so this cannot disagree with it. Anything but one line in the
     expected form is no answer, and no answer means an ordinary run.
     """
-    status, raw = gate.helper_output("pre-push", "--covers", scope["base_ref"], scope["head"])
+    try:
+        status, raw = gate.helper_output("pre-push", "--covers", scope["base_ref"], scope["head"])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
     if status:
         return None
     if raw == b"COVERED=NOTES\n":

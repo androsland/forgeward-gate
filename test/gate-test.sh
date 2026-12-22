@@ -3732,6 +3732,29 @@ v18_2="$(v18_push "$VEZ")"; v18_2rc=$?
   || nok "V18: an external differ hid a binary change after the PASS" \
          "reviewed=$v18_1rc:$v18_1 replaced=$v18_2rc:$v18_2"
 
+# V20: every excluded path is a FILE. Git reads a plain pathspec as a folder too, so code
+# under a folder of that name left the hash unchanged after a PASS (PRE-FIX control: red
+# with the plain names). Each row also requires that the file form stays excluded.
+VD="$TMP/vdirrepo"; mkrepo "$VD"; v20_bad=""; v20_n=0
+( cd "$VD" && echo a > a.js && git add -A && git commit -qm base && git branch -M main ) >/dev/null 2>&1
+for _x in VERSION CHANGELOG.md CHANGELOG TODOS.md TODOS-DONE.md package.json .claude-plugin/plugin.json .claude-plugin/marketplace.json .codex-plugin/plugin.json; do
+  v20_n=$((v20_n + 1))
+  ( cd "$VD" && git checkout -q -B vd main && mkdir -p "$_x" && echo 1 > "$_x/run.js" && git add -A && git commit -qm d ) >/dev/null 2>&1
+  _v1="$(cd "$VD" && "$HASH" main)"
+  ( cd "$VD" && echo 2 > "$_x/run.js" && git commit -qam e ) >/dev/null 2>&1
+  _v2="$(cd "$VD" && "$HASH" main)"
+  { [ -n "$_v1" ] && [ -n "$_v2" ] && [ "$_v1" != "$_v2" ]; } || v20_bad="$v20_bad folder:$_x"
+  case "$_x" in *.json) continue ;; esac   # manifests are hashed in Part 2, V1-V14
+  ( cd "$VD" && git checkout -q -B vd main && echo b > b.js && git add -A && git commit -qm b ) >/dev/null 2>&1
+  _v1="$(cd "$VD" && "$HASH" main)"
+  ( cd "$VD" && echo 1 > "$_x" && git add -A && git commit -qm f ) >/dev/null 2>&1
+  _v2="$(cd "$VD" && "$HASH" main)"
+  { [ -n "$_v1" ] && [ "$_v1" = "$_v2" ]; } || v20_bad="$v20_bad file:$_x"
+done
+[ "$v20_n" = 9 ] && [ -z "$v20_bad" ] \
+  && ok "V20: code in a folder named like an excluded file moves the hash, and the file itself still does not" \
+  || nok "V20: an exclusion covers the wrong thing" "n=$v20_n$v20_bad"
+
 # V19: a binary file is `Binary files ... differ` plus its `index` line, and without
 # --full-index that line carries ABBREVIATED blob ids. Two blobs sharing a 7-hex prefix
 # take ~13k tries to find, deterministically (fixed search order). The gate passes on X1;

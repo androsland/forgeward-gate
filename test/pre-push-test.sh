@@ -1611,9 +1611,40 @@ git -C "$Q" tag -d origin/main >/dev/null
 git -C "$Q" checkout -q notes
 pp_remote "$Q" "refs/heads/notes $(qhead) refs/heads/notes $ZERO"$'\n' elsewhere
 [ "$RC" = 1 ] && n6_rem=1 || n6_rem=0
-[ "$n6_tag$n6_rem" = 11 ] \
-  && ok "N6: a tag named origin/main cannot move the boundary, and an unknown remote -> refused" \
-  || nok "N6: boundary resolution" "tag=$n6_tag remote=$n6_rem"
+# No recorded default (`git push` never sets origin/HEAD). `main` alone stands in for it,
+# still by its full name; beside `master` it could be the wrong one, so that is a no.
+git -C "$Q" symbolic-ref -d refs/remotes/origin/HEAD
+qpassed && n6_alone=1 || n6_alone=0
+git -C "$Q" checkout -q shadow; git -C "$Q" tag origin/main HEAD~1
+qrefused && n6_tag2=1 || n6_tag2=0
+git -C "$Q" tag -d origin/main >/dev/null
+qbranch old-default; qadd a.js unmerged; git -C "$Q" update-ref refs/remotes/origin/main HEAD
+git -C "$Q" update-ref refs/remotes/origin/master "$QMAIN"; qadd TODOS.md x
+qrefused && qreminded && n6_both=1 || n6_both=0
+git -C "$Q" update-ref refs/remotes/origin/main "$QMAIN"
+git -C "$Q" update-ref -d refs/remotes/origin/master
+git -C "$Q" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+[ "$n6_tag$n6_rem$n6_alone$n6_tag2$n6_both" = 11111 ] \
+  && ok "N6: a tag named origin/main, an unknown remote, or an ambiguous default branch cannot move the boundary" \
+  || nok "N6: boundary resolution" "tag=$n6_tag remote=$n6_rem alone=$n6_alone tag2=$n6_tag2 both=$n6_both"
+
+# N8: push settings that send this branch to another name. The enforced hook sees the real
+# destination; --covers cannot promise it, so it must not say NOTES.
+qbranch topic; topic="$(qhead)"; git -C "$Q" update-ref refs/remotes/origin/topic "$topic"
+qbranch ahead-main; qadd a.js merged; git -C "$Q" update-ref refs/remotes/origin/main HEAD
+qbranch renamed ahead-main; qadd TODOS.md x
+qnotes origin/main && n8_ctl=1 || n8_ctl=0
+git -C "$Q" config push.default upstream
+git -C "$Q" config branch.renamed.remote origin; git -C "$Q" config branch.renamed.merge refs/heads/topic
+git -C "$Q" config remote.origin.url /nonexistent.git
+git -C "$Q" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+qrefused "$topic" topic && n8_hook=1 || n8_hook=0
+qno origin/main && qreminded && n8_no=1 || n8_no=0
+git -C "$Q" config --unset push.default; git -C "$Q" config --remove-section remote.origin
+git -C "$Q" update-ref refs/remotes/origin/main "$QMAIN"
+[ "$n8_ctl$n8_hook$n8_no" = 111 ] \
+  && ok "N8: a branch configured to push to another name -> --covers and the reminder do not promise NOTES" \
+  || nok "N8: a promised push the hook refuses" "control=$n8_ctl hook=$n8_hook no=$n8_no"
 
 # N7: the credential scan is independent of the notes exemption.
 qbranch leak; qadd TODOS.md "$PAT"
@@ -1670,8 +1701,10 @@ for a in "--covers" "--covers origin/main" "--covers origin/main $(qhead) extra"
 done
 c="$(cd "$TMP" && "$PREPUSH" --covers origin/main "$FEAT" 2>/dev/null </dev/null)"; c="$?:$c"
 [ "$c" = "1:COVERED=no" ] || c5_bad="$c5_bad no-repo:$c"
-git -C "$Q" checkout -q --detach; qno origin/main || c5_bad="$c5_bad detached:$COUT"
-git -C "$Q" checkout -q feat
+git -C "$Q" checkout -q --detach; qgate full privacy,compliance,security
+[ -f "$QCOMMON/forgeward-gate-markers/HEAD.json" ] || c5_bad="$c5_bad detached:fixture"
+qno origin/main || c5_bad="$c5_bad detached:$COUT"
+git -C "$Q" checkout -q feat; qgate full privacy,compliance,security
 qcovers origin/main; [ "$CRC" = 0 ] || c5_bad="$c5_bad control:$COUT"
 [ -z "$c5_bad" ] && ok "C5: detached HEAD, another commit, a bad base or bad arguments -> COVERED=no" \
   || nok "C5: malformed question" "$c5_bad"

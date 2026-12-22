@@ -384,7 +384,7 @@ snapshot_is_fresh() { # snapshot_is_fresh <marker-copy> <tip>
 # notes_only and notes_only_branch are byte-identical in forgeward-gate-check.sh and
 # forgeward-pre-push.sh; F11b in test/gate-test.sh fails when the copies drift.
 notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new branch>
-  local tip base="" ref runs list commit parent extra changes meta path
+  local tip base="" main ref runs list commit parent extra changes meta path
   # A replacement object changes what this machine reads, never what the push sends.
   local -x GIT_NO_REPLACE_OBJECTS=1
   tip="$(git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null)" || return 1
@@ -395,12 +395,17 @@ notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new 
     base="$(git rev-parse --verify --quiet "$3^{commit}" 2>/dev/null)" || return 1
     git merge-base --is-ancestor "$base" "$tip" 2>/dev/null || return 1
   else
-    for ref in "$(git symbolic-ref --quiet "refs/remotes/$2/HEAD" 2>/dev/null)" \
-      "refs/remotes/$2/main" "refs/remotes/$2/master"; do
-      [ -n "$ref" ] || continue
-      base="$(git rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)" && break
-      base=""
-    done
+    ref="$(git symbolic-ref --quiet "refs/remotes/$2/HEAD" 2>/dev/null)" || ref=""
+    if [ -z "$ref" ]; then
+      # With no recorded default, `main` or `master` is one only when it is alone. Where
+      # both exist, the wrong guess would treat the other's missing commits as published.
+      main="$(git rev-parse --verify --quiet "refs/remotes/$2/main^{commit}" 2>/dev/null)" || main=""
+      base="$(git rev-parse --verify --quiet "refs/remotes/$2/master^{commit}" 2>/dev/null)" || base=""
+      if [ -n "$main" ] && [ -n "$base" ]; then return 1; fi
+      base="$main$base"
+    else
+      base="$(git rev-parse --verify --quiet "$ref^{commit}" 2>/dev/null)" || return 1
+    fi
   fi
   [ -n "$base" ] || return 1
   list="$(git rev-list --parents "$base..$tip" 2>/dev/null)" || return 1
@@ -419,7 +424,8 @@ notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new 
   return 0
 }
 # The same question before a push exists: <branch> going to its own name on the remote Git
-# would push it to, as far as the last fetch knows.
+# would push it to, as far as the last fetch knows. Where the user's push settings name
+# another destination, the two answers could differ, so that is a no.
 notes_only_branch() { # notes_only_branch <branch> <tip>
   local remote dest
   if [ -z "$1" ] || [ "$1" = HEAD ]; then return 1; fi
@@ -428,6 +434,8 @@ notes_only_branch() { # notes_only_branch <branch> <tip>
     || git config --get "branch.$1.remote" 2>/dev/null)"
   # `.` is a branch that tracks a local one, which says nothing about where it is pushed.
   case "$remote" in ''|.) remote=origin ;; esac
+  dest="$(git for-each-ref --format='%(push)' "refs/heads/$1" 2>/dev/null)" || return 1
+  case "$dest" in ''|"refs/remotes/$remote/$1") ;; *) return 1 ;; esac
   dest="$(git rev-parse --verify --quiet "refs/remotes/$remote/$1^{commit}" 2>/dev/null)" || dest=""
   notes_only "$2" "$remote" "$dest"
 }

@@ -171,8 +171,13 @@ snapshot_manifest() { # snapshot_manifest <path> <mode>
 }
 
 # Part 1 — diff of everything reviewable except the version-bearing manifests and
-# the cosmetic bookkeeping files. These pathspecs have no wildcard, so they match
-# those exact paths only: lockfiles, source, and a NESTED package.json all stay in.
+# the cosmetic bookkeeping files, as exact root paths: lockfiles, source, and a NESTED
+# package.json all stay in.
+#
+# EACH EXCLUSION ENDS IN A ONE-LETTER BRACKET, and that is what makes it a file. Git reads
+# a plain pathspec as a folder too, so `TODOS.md` also excluded `TODOS.md/run.js`, and code
+# added there after the PASS left the hash unchanged (V20). A pathspec with a wildcard must
+# match the whole path.
 #
 # ROOT-RELATIVE, WHEREVER IT IS CALLED FROM. Every pathspec carries `top` magic. A bare
 # `.` is the caller's cwd, so a gate run from a subdirectory stored a hash of that
@@ -212,15 +217,15 @@ diff_part="$(GIT_DIFF_OPTS='' git \
   --diff-algorithm=myers --src-prefix=a/ --dst-prefix=b/ \
   --ignore-submodules=none --submodule=short \
   "${base}...${tip}" -- ':(top)' \
-  ':(top,exclude)VERSION' \
-  ':(top,exclude)CHANGELOG.md' \
-  ':(top,exclude)CHANGELOG' \
-  ':(top,exclude)TODOS.md' \
-  ':(top,exclude)TODOS-DONE.md' \
-  ':(top,exclude)package.json' \
-  ':(top,exclude).claude-plugin/plugin.json' \
-  ':(top,exclude).claude-plugin/marketplace.json' \
-  ':(top,exclude).codex-plugin/plugin.json' \
+  ':(top,exclude)VERSIO[N]' \
+  ':(top,exclude)CHANGELOG.m[d]' \
+  ':(top,exclude)CHANGELO[G]' \
+  ':(top,exclude)TODOS.m[d]' \
+  ':(top,exclude)TODOS-DONE.m[d]' \
+  ':(top,exclude)package.jso[n]' \
+  ':(top,exclude).claude-plugin/plugin.jso[n]' \
+  ':(top,exclude).claude-plugin/marketplace.jso[n]' \
+  ':(top,exclude).codex-plugin/plugin.jso[n]' \
   2>/dev/null)" || {
   # A failed diff (no merge base, a bad ref, a missing blob) would otherwise leave this
   # part empty and hash as the EMPTY diff, which any later code on the pair matches.

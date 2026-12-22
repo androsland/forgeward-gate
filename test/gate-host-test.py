@@ -409,6 +409,9 @@ class Host(unittest.TestCase):
                       (1, b"COVERED=NOTES\n"), (0, b"COVERED=NOTES\nCOVERED=no\n")):
             with mock.patch.object(gate, "helper_output", return_value=reply):
                 self.assertIsNone(host.already_covered(dict(base_ref="main", head=self.head, profile="full")))
+        for error in (OSError("cannot start"), ValueError("required local helper unavailable")):
+            with mock.patch.object(gate, "helper_output", side_effect=error):
+                self.assertIsNone(host.already_covered(dict(base_ref="main", head=self.head, profile="full")))
 
     def test_empty_diff_preserves_prior_run(self):
         self.git("branch", "-f", "main", self.head)

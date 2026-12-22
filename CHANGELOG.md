@@ -20,6 +20,13 @@
 - `TODOS-DONE.md` at the repository root is left out of the marker hash, like `TODOS.md`. A
   branch that already changed it re-gates once.
 
+### Security
+
+- **A folder named like an excluded file is no longer left out of the marker hash.** Git reads
+  a plain pathspec as a folder too, so code added under a root folder called `VERSION`,
+  `CHANGELOG`, `TODOS.md` or a manifest's name after a PASS did not make the PASS stale. The
+  hash of a repository without such a folder does not change.
+
 ## 0.47.0 — Unreleased
 
 ### Security

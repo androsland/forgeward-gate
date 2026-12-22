@@ -231,7 +231,7 @@ alternatives move to `DECISIONS.md` when the design is accepted.
 
 ## As built
 
-Four points are stricter than the design above. Each closes a case found while building.
+Six points are stricter than the design above. Each closes a case found while building.
 
 - **"Published" means added to the destination branch**, not absent from every branch of the
   remote. Otherwise code sitting ungated on `origin/wip`, plus one notes commit, could be
@@ -239,6 +239,10 @@ Four points are stricter than the design above. Each closes a case found while b
   branch, and an existing destination must be an ancestor of the pushed commit.
 - **A notes commit that a gate run started on needs that run's PASS.** A failed or
   interrupted gate is not overridden by the notes exemption.
+- **A new branch needs a known default branch.** With no recorded `<remote>/HEAD` and both
+  `main` and `master` present, the exemption does not apply.
+- **`--covers` says no when push settings send the branch to another name**, because the
+  enforced hook would judge a different destination.
 - **An empty commit and a deleted notes file are refused** along with the shapes listed above.
 - **`--covers` reads only the checked-out branch's marker.** The enforced hook also accepts a
   sibling branch's marker at the same commit, but the in-editor reminder does not, so a yes
