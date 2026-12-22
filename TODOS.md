@@ -570,6 +570,7 @@ preferring to delete a weightless detail rather than correct it.
 
   **What would settle it:** a reviewer refusing over that wording. None did in this gate. Until
   then a rewording changes text that defines a Critical, for no measured gain. **Priority:** P4
+
 The twelve entries below were re-filed BY HAND from the orphaned commit `19d4fa8` when
 its prompt was re-landed at **0.27.0**. They are the still-open half of that commit's
 774-line `TODOS.md` diff, which could not be applied against the post-archive-pass-6
@@ -2513,6 +2514,13 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   sentence is not: add it to both lists.
 
 ## Housekeeping
+
+- **Two tests stage an old gate engine with the same code.** (maintainability review of 0.48.1,
+  2026-12-22, Low.) `test_25` in `test/gate-incremental-test.py` and
+  `AutoByteIdentity.legacy()` in `test/gate-auto-test.py` each extract an old commit's
+  `scripts/` and copy today's rubrics beside it. They had already drifted once: only the
+  second read today's rubrics until 0.48.1. Move it into one helper on the shared `Repo` base,
+  taking the commit and a label. **Priority:** P4
 
 - **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`
   then skips every later suite.** (targeted class-label fix, 2026-12-16) One `npm test`
