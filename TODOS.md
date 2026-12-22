@@ -559,6 +559,17 @@ preferring to delete a weightless detail rather than correct it.
 
 ## Reviewers
 
+- **Forgeward's own reviewer prose keeps wording upstream dropped, and the drift script cannot
+  see it.** (gate on the 0.48.1 re-port, compliance and maintainability, both Low, 2026-12-22.)
+  Upstream reworded its checklists so that models do not refuse them. The re-port took the
+  checklists only, because forgeward's rules win where the two differ.
+  - `targeted-reviewer` still says "bypass" in its Severity section and in "Reading the ported
+    checklist", where the checklist now says "authorization gap", "control gap" and "skipped".
+  - `data-migration-reviewer`'s High tier still accepts a feature-flag plan as a mitigation,
+    although the checklist no longer asks for a flag. That one is a kept rule, not a leftover.
+
+  **What would settle it:** a reviewer refusing over that wording. None did in this gate. Until
+  then a rewording changes text that defines a Critical, for no measured gain. **Priority:** P4
 The twelve entries below were re-filed BY HAND from the orphaned commit `19d4fa8` when
 its prompt was re-landed at **0.27.0**. They are the still-open half of that commit's
 774-line `TODOS.md` diff, which could not be applied against the post-archive-pass-6
@@ -3323,10 +3334,9 @@ shipped on its own branch instead.
 - **The four drifted reviewer checklists are re-ported from gstack `fab7520e`.** (0.48.1,
   branch `chore/rubric-report-gstack-fab7520e`, 2026-12-22.) `api-contract`,
   `data-migration`, `targeted` and `testing` carry upstream's checklist verbatim again. The
-  old bases were confirmed by content, not by the shallow install's history. Two of
-  forgeward's own lines outside the checklists keep wording that upstream dropped:
-  `data-migration-reviewer`'s High tier still accepts a feature-flag plan as a mitigation,
-  and `targeted-reviewer`'s Severity section still says "bypass". The drift script now lists
+  old bases were confirmed by content, not by the shallow install's history. Forgeward's own
+  prose outside the checklists keeps wording that upstream dropped; "Forgeward's own reviewer
+  prose keeps wording upstream dropped" under `## Reviewers` lists it. The drift script now lists
   only `audit`, whose upstream is gone: "Decide whether `/forgeward:audit` keeps its ported
   phases" under `## Deep-audit axis`.
 
