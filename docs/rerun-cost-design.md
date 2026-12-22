@@ -18,6 +18,8 @@ at all.
    branch's PASS still authorizes this commit. If it does, the gate says so and stops.
 3. **Change what the gate says after a PASS.** Fix the notes worth fixing in one batch, or
    record them in `TODOS.md`, which needs no new gate.
+4. **Let backlog notes through without a gate.** Treat `TODOS-DONE.md` as `TODOS.md` is
+   treated today, and allow a push whose every commit changes only those two files.
 
 ## What was measured
 
@@ -105,7 +107,8 @@ scan, writes nothing, and answers whether or not enforcement is switched on. It 
 same function, not a copy: `is_fresh` already exists in two files kept identical by a test,
 and a third reader could call a commit covered that the hook then refuses.
 
-- Exit 0 prints `COVERED=<PASS|STANDARD_PASS> REVIEWED_HEAD=<sha>`.
+- Exit 0 prints `COVERED=<PASS|STANDARD_PASS> REVIEWED_HEAD=<sha>`, or `COVERED=NOTES`
+  (see Backlog notes).
 - Exit 1 prints `COVERED=no`. Any error, a detached HEAD or a missing tool is also exit 1.
   Every doubt therefore ends in an ordinary gate run.
 
@@ -117,7 +120,7 @@ chance again.
 nothing it reviews has changed since. No reviewers ran. Use --fresh to review again.` With
 `STANDARD_PASS` the missing-review reminder follows, as it does today.
 
-**It grants nothing.** It reports what the hook would already decide. It writes no marker,
+**It grants nothing.** The check reports what the hook would already decide. It writes no marker,
 no run file, no ledger entry and no preflight record, so the branch's next real run can
 still reuse earlier results.
 
@@ -127,12 +130,44 @@ ship. The push hook still checks independently.
 **The host.** `forgeward-host.py` makes the same call before it revokes, and exits 0 with
 the same message.
 
+## Backlog notes
+
+Tested with the real 0.47.0 hook, enforcement on:
+
+| Push | Today | Proposed |
+|---|---|---|
+| `TODOS.md` changed after a PASS | allowed | allowed |
+| `TODOS.md` and `TODOS-DONE.md` changed after a PASS | refused | allowed |
+| a branch that only ever changed `TODOS.md`, never gated | refused | allowed |
+
+- **`TODOS-DONE.md` joins the diff-hash exclusions**, at the repository root only. It is the
+  same text, moved. A branch that does not touch it keeps the same hash, so existing PASS
+  markers stay valid.
+- **A notes-only push needs no marker.** Both push hooks allow a ref when **every commit it
+  publishes** changes only root `TODOS.md` or `TODOS-DONE.md`, as regular files. The commits
+  are those reachable from the pushed tip and on no branch of the target remote. A merge
+  commit, a symlink or mode change, an empty or unresolvable range, or any Git error means
+  the ordinary marker check.
+- **Per commit, never the net diff.** Code added in one commit and reverted in the next would
+  vanish from a net diff while both commits are published.
+- **Never by comparing the diff hash with an empty one.** That hash also leaves out `VERSION`,
+  `CHANGELOG` and manifest version fields, and a version bump can trigger a release.
+- **The gate says the same thing.** Step 0 asks the same `--covers` mode, which answers
+  `COVERED=NOTES`, and the gate stops with `forgeward gate: only backlog notes changed. No
+  gate is needed.`
+- **The credential scan still runs** on every such push.
+
+**Must not fire on:** `DECISIONS.md`, a `TODOS.md` in a subfolder, or notes mixed with any
+other file in any published commit. **Cannot see:** personal data written into the notes.
+Other backlog names, such as `TODO.md`, stay gated. The list is fixed in the scripts and
+never read from the repository's config, which the branch under review controls.
+
 ## After a PASS
 
 Step 3's PASS report gains one paragraph, printed only when the run has findings:
 
-> These notes do not block. Any change other than `TODOS.md`, `CHANGELOG` or a version bump
-> needs a new gate. Fix the ones worth fixing together, in one commit, or record them in
+> These notes do not block. Any change other than `TODOS.md`, `TODOS-DONE.md`, `CHANGELOG` or
+> a version bump needs a new gate. Fix the ones worth fixing together, in one commit, or record them in
 > `TODOS.md`, which keeps this PASS.
 
 It reports the cost and leaves the choice to the user. It must never tell anyone to skip a fix.
@@ -181,8 +216,14 @@ measured and is not claimed. Neither makes a code fix cheaper to recheck.
 | `--fresh` on a covered commit | full run |
 | different base ref, detached HEAD, no `jq` and no `python3` | not covered |
 | `--covers` and the real hook, over all the cases above with the marker's own base ref | same answer |
+| `TODOS-DONE.md` changed after a PASS | allowed |
+| never-gated branch changing only `TODOS.md` and `TODOS-DONE.md` | allowed by both hooks |
+| the same, plus one commit with code that a later commit reverts | refused |
+| the same, with a merge commit, a symlinked `TODOS.md`, `sub/TODOS.md`, `DECISIONS.md` or `VERSION` | refused |
+| a credential in a notes-only push | refused by the scan |
 | mutation: `--covers` always answers yes | the "not covered" cases fail |
 
-Files the build touches: `scripts/forgeward-pre-push.sh`, `scripts/forgeward-host.py`,
+Files the build touches: `scripts/forgeward-pre-push.sh`, `scripts/forgeward-gate-check.sh`,
+`scripts/forgeward-diff-hash.sh`, `scripts/forgeward-host.py`,
 `skills/gate/SKILL.md`, `docs/gate-evidence.md`, `README.md`, and the tests. The rejected
 alternatives move to `DECISIONS.md` when the design is accepted.
