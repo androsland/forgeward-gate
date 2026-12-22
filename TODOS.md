@@ -557,6 +557,13 @@ preferring to delete a weightless detail rather than correct it.
   re-rounds, not a typical one. Do not generalize the 5 to code PRs without measuring one.
   (operational note, 2026-08-17) **Priority:** P3
 
+- **Build the "already covered" check, once `docs/rerun-cost-design.md` is accepted.** A gate
+  started on a `TODOS.md`-only commit after a PASS launches every affected reviewer and
+  withdraws a PASS the push hook would still accept. It happened in 8 of 49 recorded reruns
+  after a PASS and launched 43 reviewers. The design also adds a line to the PASS report and
+  records why changes-only reviews were rejected. (rerun cost measurements, 2026-12-22)
+  **Priority:** P2
+
 ## Reviewers
 
 The twelve entries below were re-filed BY HAND from the orphaned commit `19d4fa8` when
