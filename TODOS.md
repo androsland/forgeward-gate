@@ -559,6 +559,18 @@ preferring to delete a weightless detail rather than correct it.
 
 ## Reviewers
 
+- **Forgeward's own reviewer prose keeps wording upstream dropped, and the drift script cannot
+  see it.** (gate on the 0.48.1 re-port, compliance and maintainability, both Low, 2026-12-22.)
+  Upstream reworded its checklists so that models do not refuse them. The re-port took the
+  checklists only, because forgeward's rules win where the two differ.
+  - `targeted-reviewer` still says "bypass" in its Severity section and in "Reading the ported
+    checklist", where the checklist now says "authorization gap", "control gap" and "skipped".
+  - `data-migration-reviewer`'s High tier still accepts a feature-flag plan as a mitigation,
+    although the checklist no longer asks for a flag. That one is a kept rule, not a leftover.
+
+  **What would settle it:** a reviewer refusing over that wording. None did in this gate. Until
+  then a rewording changes text that defines a Critical, for no measured gain. **Priority:** P4
+
 The twelve entries below were re-filed BY HAND from the orphaned commit `19d4fa8` when
 its prompt was re-landed at **0.27.0**. They are the still-open half of that commit's
 774-line `TODOS.md` diff, which could not be applied against the post-archive-pass-6
@@ -1852,6 +1864,55 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Deep-audit axis
 
+- **Decide whether `/forgeward:audit` keeps its ported phases, now that upstream deleted
+  `/cso` for losing to a plain request.** (rubric re-port, 2026-12-22; Andreas decides, and
+  nothing is built.) gstack removed the skill in v1.104.0.0 (garrytan/gstack PR 4833,
+  2026-11-25). It was not renamed. The drift script therefore says "no longer exist" about
+  `audit` on every gate run against a current gstack.
+
+  **The evidence** (gstack `docs/cut-skills.md`, and gstack-evals
+  `wiki/board/2026-11-25-geva-589-cso-longlist-results`). On 52 published advisories, a plain
+  "audit this repo for security problems" named more of them than `/cso` in three tries. In
+  the last, Opus 5.5 named 8 of 51 with `/cso` against 12 of 51 plain (-7.8 points, 95% range
+  -19.6 to +2.0) and particle-1 named 7 of 52 against 13 of 52 (-11.5, -21.6 to -3.6).
+  - The Opus range rules out the 15-point gain the test looked for. It does not show a loss.
+  - The judge was checked against another model's labels, not against people.
+  - The likely mechanism is list length. `/cso` listed about 4.5 findings a session against
+    about 14.5 plain, at a similar hit rate on Opus within the first ten.
+  - `/cso` was better on two measures: $1.24 against $3.90 per Opus session, and 0.24
+    against 1.04 unsupported findings.
+  - **Forgeward's port was not tested.** The builds measured were gstack `5afef04e`,
+    `a3ecfd53` and `a1af71d5`. The port is adapted from `47d639ab` and `ad840054`, and has no
+    equivalent of the helper that ran `/cso`'s procedure. It does have its own list-shortener,
+    Phase 12's 8/10 confidence gate. The result is strong evidence about the method, not a
+    measurement of this skill.
+
+  **The options:**
+  - **(a) Retire `/forgeward:audit`,** as upstream did. Smallest to maintain. It also deletes
+    what the evidence says nothing against: the read-only envelope, scanners run only through
+    `forgeward-scan.sh`, secrets that never reach the transcript, and a report kept outside the
+    repo. The gate would be left with no whole-repo pass to point to.
+  - **(b) Keep the command and that envelope, and replace the ported phases with a plain audit
+    request.** Recommended.
+  - **(c) Freeze the port and teach the drift script that this upstream is gone.** Cheapest
+    today. It keeps about 1,400 lines whose method lost its only test, and "Re-port Phase 12"
+    below stays open against a source that no longer moves.
+
+  **Recommendation: (b), with two conditions.** First, Phase 12's 8/10 gate goes with the
+  phases, or the plain request inherits the short list that probably lost the test; report
+  every supported finding, likeliest first, with its confidence. Second, the safety rules now
+  written inside the phases move into the envelope before the phases are deleted, Phase 2's
+  handling of tracked `.env` files and history secrets above all. The cost is longer, dearer
+  runs with more unsupported findings to read. **It would be wrong if** the port, unlike
+  `/cso`, beats a plain request; only a run of both on the same repositories would show that.
+
+  **The drift line, per option:** (a) and (b) remove the `source-sha256` block, so the line
+  goes away by itself, and A31 and the script's `skills/` tests have to change with it. (c)
+  needs a "retired upstream" marker in the provenance block that the script reports once as
+  settled. Under (b), any text still derived from `/cso` keeps its entry in
+  `THIRD-PARTY-LICENSES.md`. (a) or (b) also closes most of this section, "Re-port Phase 12"
+  included, so do not start those entries first. **Priority:** P2
+
 - **`/forgeward:audit`'s report schema is instructed in prose and asserted by nothing.**
   (0.19.0, 2026-08-26) A30 pins the skill's `allowed-tools` and A31 pins its provenance
   block; between them they cover the frontmatter and nothing below it. Phase 14 now names
@@ -2454,6 +2515,13 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Housekeeping
 
+- **Two tests stage an old gate engine with the same code.** (maintainability review of 0.48.1,
+  2026-12-22, Low.) `test_25` in `test/gate-incremental-test.py` and
+  `AutoByteIdentity.legacy()` in `test/gate-auto-test.py` each extract an old commit's
+  `scripts/` and copy today's rubrics beside it. They had already drifted once: only the
+  second read today's rubrics until 0.48.1. Move it into one helper on the shared `Repo` base,
+  taking the commit and a label. **Priority:** P4
+
 - **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`
   then skips every later suite.** (targeted class-label fix, 2026-12-16) One `npm test`
   run under WSL2 failed `standard direct ship guard` and `pre-fix extended-root
@@ -2461,10 +2529,11 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   `<3>WSL (…) ERROR: UtilAcceptVsock:273: accept4 failed 110`: the Windows binary never
   answered, so no assertion was reached. The unchanged tree passed all 40 on the next
   run. Because `npm test` chains suites with `&&`, the flake also hid the result of every
-  suite after it, the parity suite included. Seen on one run, 2026-12-16; the output
+  suite after it, the parity suite included. First seen on one run, 2026-12-16; the output
   points at the host's interop, not the hooks. Decide whether the suite should report an interop failure as
   a skip with its own message rather than as a failed assertion, without letting a real
-  hook failure pass for one. **Priority:** P3
+  hook failure pass for one. **Seen again 2026-12-22 (0.48.1):** two of four runs failed one
+  publish-guard case each, a different case each time, with the same WSL error. **Priority:** P3
 
 - **`test/dual-client-test.sh` pins the release version as a literal, so every bump
   hand-edits an assertion whose stated property is agreement, not value.** (surfaced by
@@ -3270,6 +3339,17 @@ never about `master`.**
 Pass 4 (2026-08-18) cleared the deferral the 0.13.0 entry recorded: that split was held
 back deliberately so a four-figure prose diff would not bury a script change, and it
 shipped on its own branch instead.
+
+- **The four drifted reviewer checklists are re-ported from gstack `fab7520e`.** (0.48.1,
+  branch `chore/rubric-report-gstack-fab7520e`, 2026-12-22.) `api-contract`,
+  `data-migration`, `targeted` and `testing` carry upstream's checklist verbatim again. The
+  old bases were confirmed by content, not by the shallow install's history. Forgeward's own
+  prose outside the checklists keeps wording that upstream dropped; "Forgeward's own reviewer
+  prose keeps wording upstream dropped" under `## Reviewers` lists it. The drift script now lists
+  only `audit`, whose upstream is gone: "Decide whether `/forgeward:audit` keeps its ported
+  phases" under `## Deep-audit axis`. The re-port also broke `gate-incremental-test.py`'s
+  comparison with the 0.42.1 engine, which gave that engine its own commit's rubrics and so
+  failed on any rubric edit. Both engines now read today's rubrics.
 
 - **A gate that would change nothing does not start, and backlog notes need no gate.**
   (0.48.0, branch `feat/already-covered`, 2026-12-22.) Retires the P2 "Build the "already

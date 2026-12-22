@@ -20,8 +20,8 @@ it after; anything left behind is reported to the user against your name.
 <!-- PORTED RUBRIC — do not hand-edit the checklist below.
      source-repo:   https://github.com/garrytan/gstack  (MIT)
      source-path:   review/specialists/data-migration.md
-     source-commit: 9ca8f1d7a9386312d07ce2f40b9b89cf7f62c3e6
-     source-sha256: b6fd9eb229002ea598f8fe9ff53b1cd8821e3bd37a7aa7b07b5526556c71ebca
+     source-commit: fab7520ebf22c2d5fac7dbe51363b72f4098b49c
+     source-sha256: db676303b50784dbb5a01d78d202a269d6f8676ac0e238d6946c3f530e172669
      Drift against the installed gstack copy is reported by
      scripts/forgeward-rubric-drift.sh. When it fires, re-port from the source
      and update source-commit and source-sha256 in the same commit. -->
@@ -112,4 +112,3 @@ failure this gate exists to prevent.
 - Migrations that must be deployed in a specific order with application code
 - Schema changes that break the current running code (deploy code first, then migrate)
 - Migrations that assume a deploy boundary (old code + new schema = crash)
-- Missing feature flag to handle mixed old/new code during rolling deploy

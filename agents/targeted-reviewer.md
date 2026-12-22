@@ -26,8 +26,8 @@ it after; anything left behind is reported to the user against your name.
 <!-- PORTED RUBRIC — do not hand-edit the checklist below.
      source-repo:   https://github.com/garrytan/gstack  (MIT)
      source-path:   review/specialists/targeted.md
-     source-commit: 0ead11c8e20a82e249f36c3abf89599dfe602324
-     source-sha256: 7f92a0d0a8319c3c0e076fb3b1a4689c45120b2be2c14dfc7d4cb03aafa9d6a5
+     source-commit: fab7520ebf22c2d5fac7dbe51363b72f4098b49c
+     source-sha256: 11e787e14e2e0f793358c8486a66dac20358dde9a875fc139d63a6d909143892
      Drift against the installed gstack copy is reported by
      scripts/forgeward-rubric-drift.sh. When it fires, re-port from the source
      and update source-commit and source-sha256 in the same commit. -->
@@ -272,7 +272,7 @@ Read-only: read the diff and the code it reaches, and edit, commit, post or run 
 Read deleted lines as closely as added ones: a removed cap, check or redaction is the change under review.
 Follow each changed value to where it is enforced: a cap, check or redaction that exists but is never reached is missing.
 
-CRITICAL is the blocking floor: a finding that would fail a test, break production, lose data or secrets, or open a security hole (injection, auth bypass, secret exposure). Everything else is INFORMATIONAL.
+CRITICAL is the blocking floor: a finding that would fail a test, break production, lose data or secrets, or open a security hole (injection, authorization gap, secret exposure). Everything else is INFORMATIONAL.
 
 ## money
 The checklist's Forced-CRITICAL line covers this block (review/checklist.md): uncapped spend, "a paid call, retry or loop with no cap", is "CRITICAL on sight", and no lane, specialist, dedup step or saved decision downgrades it.
@@ -288,11 +288,11 @@ The checklist's Forced-CRITICAL line covers this block (review/checklist.md): un
 - A rule hash, pin or ratchet that detects such an edit changed in the same diff without the evidence it asks for.
 
 ## auth
-- A bypass: a route, command or path reachable without the identity check its siblings run, or a default that allows.
+- A control gap: a route, command or path reachable without the identity check its siblings run, or a default that allows.
 - A permission checked on the wrong subject: the caller instead of the owner, a role read from input, or a check made before the object is resolved.
 - A session or token accepted after expiry, revocation or a role change, or a callback that skips its single-use state value.
 
 ## secret
 - A secret written where others can read it: logs, error messages, PR bodies, comments, artifacts, URLs, readable files, or a child process's arguments.
-- A redaction, scrub, mask or file mode removed or bypassed, or a new output path that skips the existing redactor.
+- A redaction, scrub, mask or file mode removed or skipped, or a new output path that skips the existing redactor.
 - A key read from a broader source than before, a fallback to a hardcoded value, or a real credential committed in code or fixtures.

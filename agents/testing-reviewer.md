@@ -20,8 +20,8 @@ it after; anything left behind is reported to the user against your name.
 <!-- PORTED RUBRIC — do not hand-edit the checklist below.
      source-repo:   https://github.com/garrytan/gstack  (MIT)
      source-path:   review/specialists/testing.md
-     source-commit: 47d639abffa882b8cbb641d7d1dedf08ecada9ec
-     source-sha256: d6cc2bef7be562387d0c0a22fefe646dff9c295f1d34d8453a6cb496584150e4
+     source-commit: fab7520ebf22c2d5fac7dbe51363b72f4098b49c
+     source-sha256: a4aff81071d6b0b3ff31f02b110af52d5d1d317566a9a55297f77a871fee1e98
      Drift against the installed gstack copy is reported by
      scripts/forgeward-rubric-drift.sh. When it fires, re-port from the source
      and update source-commit and source-sha256 in the same commit. -->
@@ -198,7 +198,7 @@ red tests. Unit tests suit logic; real integration/E2E tests protect boundaries 
 ### Security Enforcement Tests Missing
 - Auth/authz checks in controllers with no test for the "unauthorized" case
 - Rate limiting logic with no test proving it actually blocks
-- Input sanitization with no test for malicious input
+- Input sanitization with no test for malformed or untrusted input
 - CSRF/CORS configuration with no integration test
 
 ### Coverage Gaps

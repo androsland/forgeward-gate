@@ -20,8 +20,8 @@ it after; anything left behind is reported to the user against your name.
 <!-- PORTED RUBRIC — do not hand-edit the checklist below.
      source-repo:   https://github.com/garrytan/gstack  (MIT)
      source-path:   review/specialists/api-contract.md
-     source-commit: 9ca8f1d7a9386312d07ce2f40b9b89cf7f62c3e6
-     source-sha256: 263d23ac119dd601d315c191dbdbd503d47c00264c9c0ca81959559ca11d4e95
+     source-commit: fab7520ebf22c2d5fac7dbe51363b72f4098b49c
+     source-sha256: b18076fbf9b7eaba1d2963f38f2fa55557b206c3ec78d22ac8990cceefd4f10d
      Drift against the installed gstack copy is reported by
      scripts/forgeward-rubric-drift.sh. When it fires, re-port from the source
      and update source-commit and source-sha256 in the same commit. -->
@@ -111,5 +111,5 @@ failure this gate exists to prevent.
 ### Backwards Compatibility
 - Clients on older versions: will they break?
 - Mobile apps that can't force-update: does the API still work for them?
-- Webhook payloads changed without notifying subscribers
+- Webhook event schemas changed without notifying subscribers
 - SDK or client library changes needed to use new features
