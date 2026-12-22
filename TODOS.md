@@ -2432,6 +2432,26 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
   loop, and a test under `ulimit -f 0` with an older Bash. Not measured: whether the scanner
   itself would already have failed on that disk, which fails closed.
 
+- **The backlog-notes exemption: four small gaps left by the 0.48.0 gate.** **Priority:** P3.
+  (security, targeted and testing reviews of 0.48.0, 2026-12-22, all Low.) Each `notes_only`
+  change goes in both hooks.
+  - A new branch is refused when `remote.<name>.pushurl` is set, but not when
+    `url.<base>.pushInsteadOf` or a second `url` sends the push elsewhere. The other repository
+    can then receive default-branch commits it lacks, with no marker. It needs the user's own Git
+    config (reproduced by the security reviewer). Fix: refuse unless the `git remote get-url
+    --push --all` list equals the single fetch address, with a case beside N8's `pushurl` one.
+  - Only the pushed tip's run file is read. A gate that failed on a notes commit stops counting
+    once another notes commit sits on top. Fix: refuse when any commit in the range has a run file
+    and no current PASS, or say in the comment that only the tip counts.
+  - No test adds a notes file that did not exist before (status `A`), so dropping that arm would
+    go unnoticed.
+  - No test shows the reminder still denies on a detached `HEAD` holding only notes.
+- **Two wording gaps from the same review.** **Priority:** P4. (maintainability review of 0.48.0,
+  2026-12-22.) `skills/gate/SKILL.md`'s note on files that need no new gate should say the ones at
+  the repository root, and name `CHANGELOG.md`. The comment in `test/dual-client-test.sh` on the
+  host's shared sentences claims every one is pinned, but the missing-vulnerability-review
+  sentence is not: add it to both lists.
+
 ## Housekeeping
 
 - **`test/windows-hooks-test.sh` can fail on a WSL interop timeout, and `npm test`
