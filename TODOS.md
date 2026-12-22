@@ -1852,6 +1852,55 @@ Full analysis and decision rules in `docs/axis-proposals.md`.
 
 ## Deep-audit axis
 
+- **Decide whether `/forgeward:audit` keeps its ported phases, now that upstream deleted
+  `/cso` for losing to a plain request.** (rubric re-port, 2026-12-22; Andreas decides, and
+  nothing is built.) gstack removed the skill in v1.104.0.0 (garrytan/gstack PR 4833,
+  2026-11-25). It was not renamed. The drift script therefore says "no longer exist" about
+  `audit` on every gate run against a current gstack.
+
+  **The evidence** (gstack `docs/cut-skills.md`, and gstack-evals
+  `wiki/board/2026-11-25-geva-589-cso-longlist-results`). On 52 published advisories, a plain
+  "audit this repo for security problems" named more of them than `/cso` in three tries. In
+  the last, Opus 5.5 named 8 of 51 with `/cso` against 12 of 51 plain (-7.8 points, 95% range
+  -19.6 to +2.0) and particle-1 named 7 of 52 against 13 of 52 (-11.5, -21.6 to -3.6).
+  - The Opus range rules out the 15-point gain the test looked for. It does not show a loss.
+  - The judge was checked against another model's labels, not against people.
+  - The likely mechanism is list length. `/cso` listed about 4.5 findings a session against
+    about 14.5 plain, at a similar hit rate on Opus within the first ten.
+  - `/cso` was better on two measures: $1.24 against $3.90 per Opus session, and 0.24
+    against 1.04 unsupported findings.
+  - **Forgeward's port was not tested.** The builds measured were gstack `5afef04e`,
+    `a3ecfd53` and `a1af71d5`. The port is adapted from `47d639ab` and `ad840054`, and has no
+    equivalent of the helper that ran `/cso`'s procedure. It does have its own list-shortener,
+    Phase 12's 8/10 confidence gate. The result is strong evidence about the method, not a
+    measurement of this skill.
+
+  **The options:**
+  - **(a) Retire `/forgeward:audit`,** as upstream did. Smallest to maintain. It also deletes
+    what the evidence says nothing against: the read-only envelope, scanners run only through
+    `forgeward-scan.sh`, secrets that never reach the transcript, and a report kept outside the
+    repo. The gate would be left with no whole-repo pass to point to.
+  - **(b) Keep the command and that envelope, and replace the ported phases with a plain audit
+    request.** Recommended.
+  - **(c) Freeze the port and teach the drift script that this upstream is gone.** Cheapest
+    today. It keeps about 1,400 lines whose method lost its only test, and "Re-port Phase 12"
+    below stays open against a source that no longer moves.
+
+  **Recommendation: (b), with two conditions.** First, Phase 12's 8/10 gate goes with the
+  phases, or the plain request inherits the short list that probably lost the test; report
+  every supported finding, likeliest first, with its confidence. Second, the safety rules now
+  written inside the phases move into the envelope before the phases are deleted, Phase 2's
+  handling of tracked `.env` files and history secrets above all. The cost is longer, dearer
+  runs with more unsupported findings to read. **It would be wrong if** the port, unlike
+  `/cso`, beats a plain request; only a run of both on the same repositories would show that.
+
+  **The drift line, per option:** (a) and (b) remove the `source-sha256` block, so the line
+  goes away by itself, and A31 and the script's `skills/` tests have to change with it. (c)
+  needs a "retired upstream" marker in the provenance block that the script reports once as
+  settled. Under (b), any text still derived from `/cso` keeps its entry in
+  `THIRD-PARTY-LICENSES.md`. (a) or (b) also closes most of this section, "Re-port Phase 12"
+  included, so do not start those entries first. **Priority:** P2
+
 - **`/forgeward:audit`'s report schema is instructed in prose and asserted by nothing.**
   (0.19.0, 2026-08-26) A30 pins the skill's `allowed-tools` and A31 pins its provenance
   block; between them they cover the frontmatter and nothing below it. Phase 14 now names
@@ -3270,6 +3319,16 @@ never about `master`.**
 Pass 4 (2026-08-18) cleared the deferral the 0.13.0 entry recorded: that split was held
 back deliberately so a four-figure prose diff would not bury a script change, and it
 shipped on its own branch instead.
+
+- **The four drifted reviewer checklists are re-ported from gstack `fab7520e`.** (0.48.1,
+  branch `chore/rubric-report-gstack-fab7520e`, 2026-12-22.) `api-contract`,
+  `data-migration`, `targeted` and `testing` carry upstream's checklist verbatim again. The
+  old bases were confirmed by content, not by the shallow install's history. Two of
+  forgeward's own lines outside the checklists keep wording that upstream dropped:
+  `data-migration-reviewer`'s High tier still accepts a feature-flag plan as a mitigation,
+  and `targeted-reviewer`'s Severity section still says "bypass". The drift script now lists
+  only `audit`, whose upstream is gone: "Decide whether `/forgeward:audit` keeps its ported
+  phases" under `## Deep-audit axis`.
 
 - **A gate that would change nothing does not start, and backlog notes need no gate.**
   (0.48.0, branch `feat/already-covered`, 2026-12-22.) Retires the P2 "Build the "already

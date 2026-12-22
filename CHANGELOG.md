@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.48.1 — Unreleased
+
+### Changed
+
+- Re-port the `api-contract`, `data-migration`, `targeted` and `testing` checklists from gstack
+  `fab7520e`. Six lines change. Upstream reworded five so that models do not refuse them
+  ("auth bypass" is now "authorization gap", for example) and dropped the data-migration item
+  that asked for a feature flag during a rolling deploy. What each reviewer blocks is unchanged.
+
 ## 0.48.0 — Unreleased
 
 ### Added
