@@ -1,6 +1,7 @@
 # Cheaper gate reruns — design
 
-Status: proposed, 2026-12-22. Nothing here is built. It follows
+Status: accepted 2026-12-22, built in 0.48.0. Where the build differs from the text below,
+see [As built](#as-built). It follows
 `docs/incremental-reruns-design.md` (0.43.0), which this design does not change.
 
 ## The question
@@ -227,3 +228,20 @@ Files the build touches: `scripts/forgeward-pre-push.sh`, `scripts/forgeward-gat
 `scripts/forgeward-diff-hash.sh`, `scripts/forgeward-host.py`,
 `skills/gate/SKILL.md`, `docs/gate-evidence.md`, `README.md`, and the tests. The rejected
 alternatives move to `DECISIONS.md` when the design is accepted.
+
+## As built
+
+Four points are stricter than the design above. Each closes a case found while building.
+
+- **"Published" means added to the destination branch**, not absent from every branch of the
+  remote. Otherwise code sitting ungated on `origin/wip`, plus one notes commit, could be
+  pushed to `main` without a gate. A new branch is measured against the remote's default
+  branch, and an existing destination must be an ancestor of the pushed commit.
+- **A notes commit that a gate run started on needs that run's PASS.** A failed or
+  interrupted gate is not overridden by the notes exemption.
+- **An empty commit and a deleted notes file are refused** along with the shapes listed above.
+- **`--covers` reads only the checked-out branch's marker.** The enforced hook also accepts a
+  sibling branch's marker at the same commit, but the in-editor reminder does not, so a yes
+  would send the user round in a circle.
+
+The notes message also says that `/ship` still needs a gate, because its hook does.

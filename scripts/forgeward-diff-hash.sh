@@ -12,7 +12,7 @@
 #   - MUST NOT change for gstack's cosmetic post-gate bookkeeping (version bump,
 #     changelog, todos) -> otherwise /ship Step 12-14 writes block the happy path
 #
-# Excluded (cosmetic, no reviewable content): VERSION, CHANGELOG*, TODOS.md.
+# Excluded (cosmetic, no reviewable content): VERSION, CHANGELOG*, TODOS.md, TODOS-DONE.md.
 #
 # VERSION-BEARING MANIFESTS are not excluded either — they are hashed as canonical
 # snapshots with ONLY the version field neutralized, so a pure version bump is
@@ -216,6 +216,7 @@ diff_part="$(GIT_DIFF_OPTS='' git \
   ':(top,exclude)CHANGELOG.md' \
   ':(top,exclude)CHANGELOG' \
   ':(top,exclude)TODOS.md' \
+  ':(top,exclude)TODOS-DONE.md' \
   ':(top,exclude)package.json' \
   ':(top,exclude).claude-plugin/plugin.json' \
   ':(top,exclude).claude-plugin/marketplace.json' \

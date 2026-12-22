@@ -156,6 +156,34 @@ has "$gate_step3" '/forgeward:gate --<PROFILE>' && has "$gate_step3" '$gate --<P
   && ok "handoff requires authorization and any retry retains the profile" \
   || nok "missing authorization or retry profile"
 
+# 0.48.0: a covered commit starts no run. The question belongs to Step 0, because Step 2a's
+# revoke would withdraw the very PASS it asks about, and `--fresh` must still get past it.
+# The host prints the same sentences, so a reworded copy in either place fails here.
+covers_calls="$(grep -cF 'forgeward-pre-push.sh" --covers "<base>" "<HEAD_SHA>"' "$PLUGIN/skills/gate/SKILL.md")"
+covers_bad=""
+[ "$covers_calls" -eq 1 ] && has "$gate_step0" 'forgeward-pre-push.sh" --covers' || covers_bad="$covers_bad call"
+covers_text="$(sed -n '/Ask whether this commit already has its answer/,$p' <<<"$gate_step0" | flat)"
+for want in 'Skip this with `--fresh`' 'stop only when the operator chose `--standard`' \
+  'Under auto or full, go on to Step 1' '`COVERED=no`, anything else, or a command that was denied or failed: go on to Step 1' \
+  'already covered. PASS was given to <sha>, and nothing it reviews has changed since. No reviewers ran. Use --fresh to review again.' \
+  'only backlog notes changed. No gate is needed to push them. /ship still needs one: run it with --fresh.'; do
+  has "$covers_text" "$want" || covers_bad="$covers_bad [$want]"
+done
+host_text="$(python3 -I -c 'import ast,sys
+fn=[n for n in ast.parse(open(sys.argv[1]).read()).body if getattr(n,"name","")=="already_covered"][0]
+print(" ".join(n.value for n in ast.walk(fn) if isinstance(n,ast.Constant) and isinstance(n.value,str)))' \
+  "$PLUGIN/scripts/forgeward-host.py")"
+for want in 'already covered. {} was given to {}, and nothing it reviews has changed since. No reviewers ran. Use --fresh to review again.' \
+  'only backlog notes changed. No gate is needed to push them. /ship still needs one: run it with --fresh.'; do
+  has "$host_text" "$want" || covers_bad="$covers_bad host:[$want]"
+done
+[ -z "$covers_bad" ] \
+  && ok "Step 0 asks the push hook whether the commit is covered, and the host says the same" \
+  || nok "covered check in the skill or the host" "$covers_bad"
+has "$gate_step3" 'which keeps this PASS.' && has "$gate_step3" 'Never advise skipping a fix.' \
+  && ok "a passing report with findings names the changes that need another gate" \
+  || nok "missing cost note after a PASS"
+
 # 0.32.0: Step 2 is four parts. Each heading exactly once and in order, so a cut between
 # two of them cannot silently run to the end of the file.
 SKILL_GATE="$PLUGIN/skills/gate/SKILL.md"
@@ -756,7 +784,7 @@ run_hook pretooluse "$codex_pre"
 # Version agreement across every version-bearing manifest. The Codex marketplace has
 # no version field in the current schema and points to the local plugin manifest.
 versions="$(jq -r '.version' "$PLUGIN/package.json" "$PLUGIN/.claude-plugin/plugin.json" "$PLUGIN/.codex-plugin/plugin.json"; jq -r '.plugins[0].version' "$PLUGIN/.claude-plugin/marketplace.json")"
-if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.47.0 ] \
+if [ "$(printf '%s\n' "$versions" | sort -u)" = 0.48.0 ] \
   && [ "$(jq -r '.plugins[0].source.path' "$PLUGIN/.agents/plugins/marketplace.json")" = './' ] \
   && [ "$(jq -r '.plugins[0].name' "$PLUGIN/.agents/plugins/marketplace.json")" = forgeward ]; then
   ok "all four version-bearing manifests agree and Codex marketplace resolves locally"

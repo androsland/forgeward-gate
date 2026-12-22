@@ -3407,6 +3407,7 @@ legacy="$( cd "$RL"
         -U3 --diff-algorithm=myers --src-prefix=a/ --dst-prefix=b/ --ignore-submodules=none \
         --submodule=short "main...HEAD" -- ':(top)' ':(top,exclude)VERSION' \
         ':(top,exclude)CHANGELOG.md' ':(top,exclude)CHANGELOG' ':(top,exclude)TODOS.md' \
+        ':(top,exclude)TODOS-DONE.md' \
         ':(top,exclude)package.json' 2>/dev/null)"
   raw="$(git show "HEAD:package.json" 2>/dev/null)"
   if command -v jq >/dev/null 2>&1; then pp="$(printf '%s' "$raw" | jq -S -c -a '.version = "<<forgeward-gated>>"')"
@@ -6930,6 +6931,19 @@ done
 [ -z "$f11_fail" ] \
   && ok "F11: is_fresh and snapshot_is_fresh are byte-identical in gate-check.sh and pre-push.sh" \
   || nok "F11: the marker-snapshot functions drifted between the hooks" "failed:$f11_fail"
+
+# F11b: the notes-only decision is the other half of the same contract. Each hook has its
+# own copy, so a drift would let the reminder and the enforced hook disagree.
+f11b_fail=""
+for _fn in notes_only notes_only_branch; do
+  _fa="$(_fn_text "$PLUGIN/scripts/forgeward-gate-check.sh" "$_fn")"
+  _fb="$(_fn_text "$PLUGIN/scripts/forgeward-pre-push.sh" "$_fn")"
+  case "$_fa" in "$_fn() {"*) ;; *) f11b_fail="$f11b_fail $_fn:extraction" ;; esac
+  [ -n "$_fa" ] && [ "$_fa" = "$_fb" ] || f11b_fail="$f11b_fail $_fn:drift"
+done
+[ -z "$f11b_fail" ] \
+  && ok "F11b: notes_only and notes_only_branch are byte-identical in gate-check.sh and pre-push.sh" \
+  || nok "F11b: the backlog-notes functions drifted between the hooks" "failed:$f11b_fail"
 
 # F12: the reminder reads a marker ONCE. A scratch copy of scripts/ whose
 # forgeward-diff-hash.sh FIRST moves a prepared marker over a named one, THEN execs the

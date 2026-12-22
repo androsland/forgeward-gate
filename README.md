@@ -45,6 +45,16 @@ why. Add `--fresh` to launch every required reviewer, and use it when a branch
 changes how a public site is deployed. The rules are in
 [`docs/gate-evidence.md`](docs/gate-evidence.md#incremental-reruns).
 
+**A gate that has nothing left to review stops at once.** When the branch already has a
+PASS and only `TODOS.md`, `TODOS-DONE.md`, `CHANGELOG*` or a version changed since, the gate
+says `already covered` and launches nobody. A `STANDARD_PASS` counts only for an explicit
+`--standard` run. `--fresh` reviews again anyway.
+
+**Backlog notes need no gate.** A push goes through without a marker when every commit it
+adds to the destination branch is a plain edit of `TODOS.md` or `TODOS-DONE.md` at the
+repository root. The credential scan still runs. Any other file, a merge, or a new branch
+that also carries unmerged code needs a gate as before, and so does `DECISIONS.md`.
+
 ### Permissions and authorization
 
 The assistant handles the Git metadata writes that begin and finalize the gate.
@@ -413,10 +423,10 @@ pentest:                                # ignored by the gate; read only by /for
      with `scripts/forgeward-install-pre-push.sh`. Git runs it *inside* the push and hands it the
      exact refs + SHAs on stdin, after the shell has resolved `git -C` / quoting / `$vars` /
      `xargs` — so none of those can evade it. It blocks the push if any branch ref being pushed
-     lacks a fresh marker. Independently, when Gitleaks is installed, it scans every pushed
+     lacks a fresh marker, unless the push adds only backlog notes. Independently, when Gitleaks is installed, it scans every pushed
      branch or commit-resolving tag in commit-history mode and blocks credentials even when the
      marker is fresh. That includes `VERSION`, `CHANGELOG*` and `TODOS.md`, which are intentionally
-     omitted from the marker hash. It is **opt-in per repo** (`git config forgeward.gate enabled`,
+     omitted from the marker hash, and `TODOS-DONE.md` with them. It is **opt-in per repo** (`git config forgeward.gate enabled`,
      set by the installer), so it is safe to live in a shared/global `core.hooksPath` dir — a
      no-op everywhere except repos that opted in.
 
@@ -448,7 +458,8 @@ refs from shell command text.
 
 The marker pins a hash of the **reviewed code and dependencies** (the frozen
 `<BASE_SHA>...<HEAD_SHA>` range the gate resolved once, in its Step 0), excluding
-only gstack's cosmetic post-gate writes (`VERSION`, `CHANGELOG*`, `TODOS.md`) and exact
+only gstack's cosmetic post-gate writes (`VERSION`, `CHANGELOG*`, `TODOS.md`), its archive
+`TODOS-DONE.md`, and exact
 version-field-only bumps in the four version-bearing package/client manifests. Any other
 manifest change, and any change to source **or dependencies** after the gate flips the hash and
 forces a re-gate — a dependency added between gate and push does **not** sail through. The

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,33 @@ def freeze(profile):
     require(changed, "nothing to gate, no run started")
     gate.emit("Frozen {} review — {}".format(profile, base + "..." + head))
     return dict(repository=root.as_posix(), base_ref=ref, base=base, head=head, profile=profile)
+
+
+def already_covered(scope):
+    """The message that ends this run before it starts, or None when a review is needed.
+
+    The push hook answers, so this cannot disagree with it. Anything but one line in the
+    expected form is no answer, and no answer means an ordinary run.
+    """
+    status, raw = gate.helper_output("pre-push", "--covers", scope["base_ref"], scope["head"])
+    if status:
+        return None
+    if raw == b"COVERED=NOTES\n":
+        return ("forgeward gate: only backlog notes changed. No gate is needed to push them. "
+                "/ship still needs one: run it with --fresh.")
+    match = re.fullmatch(rb"COVERED=(PASS|STANDARD_PASS) REVIEWED_HEAD=([0-9a-f]{40}|[0-9a-f]{64})\n", raw)
+    if not match:
+        return None
+    result, reviewed = (part.decode("ascii") for part in match.groups())
+    # Under auto and full the vulnerability review gets its chance.
+    if result != "PASS" and scope["profile"] != "standard":
+        return None
+    message = ("forgeward gate: already covered. {} was given to {}, and nothing it reviews has "
+               "changed since. No reviewers ran. Use --fresh to review again.").format(result, reviewed)
+    if result != "PASS":
+        message += ("\nThe vulnerability review, dependency advisories included, is missing. "
+                    "Run /forgeward:gate --full ASAP.")
+    return message
 
 
 def start(scope, previous, fresh=False):
@@ -177,6 +205,10 @@ def run(runtime, profile="auto", previous=None, reviewers=None, partial=False, f
     if previous is not None and previous != "last":
         previous = Path(previous).resolve()
     scope = freeze(profile)
+    covered = None if fresh else already_covered(scope)
+    if covered:
+        gate.emit(covered)
+        return 0
     args, baseline = start(scope, previous, fresh)
     raw, error = b"", None
     try:

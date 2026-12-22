@@ -223,6 +223,18 @@ commit that was fixing it — a line number cannot survive its own fix.
   - **Cannot see:** a CI workflow change that alters how a public site is deployed,
     which leaves seo and accessibility reusable. Never narrow an impact class by
     extension alone (`DECISIONS.md`, 0.43.0).
+- **"Does this commit still need a gate?" is answered by the push hook's own functions,
+  through `forgeward-pre-push.sh --covers`, never by a second reader of a marker.** Every
+  doubt answers `no`, and its yes must never be one the hook or the reminder then refuses.
+  It writes nothing.
+- **The backlog-notes exemption (`notes_only`, byte-identical in both hooks, F11b) judges
+  each commit the push adds to its DESTINATION branch.** Never the net diff (added then
+  reverted code is still published), never the diff hash (it leaves out `VERSION` and
+  manifest versions, which can trigger a release), and never "on no branch of the remote"
+  (ungated code on `origin/wip` would reach `main` behind one notes commit). The two file
+  names are fixed in the scripts, never read from repository config. **Must not fire on**
+  `DECISIONS.md`, a nested `TODOS.md`, a merge or a mode change. **Cannot see** personal data
+  written into the notes.
 - **Version-field neutralization in `normalize_manifest` is per-manifest-path, never
   recursive.** A recursive strip removes `version` from dependency entries too, and the
   hash then stops noticing a dependency bump.

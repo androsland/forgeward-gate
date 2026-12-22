@@ -5,6 +5,37 @@ Durable decisions for the forgeward gate, with the reasoning that produced them.
 is recognizable from the symptom alone.
 Sections are **newest first**.
 
+## DECISION — a gate that would change nothing does not start, and changes-only reviews are rejected
+
+**Date:** 2026-12-22 · **Version:** 0.48.0 (unreleased) · **Design:** `docs/rerun-cost-design.md`
+
+The question was why a fourth gate on one branch relaunched every reviewer. One path the
+engine cannot classify cancels reuse for the whole change, and that is working as designed.
+The measurements are in the design document: one machine, one week, mostly the auto profile.
+
+**Taken.** Step 0 and the local host ask the push hook whether the commit is already covered
+(8 of 75 recorded reruns had an unchanged hash and launched 43 of 573 reviewers). A push that
+adds only root `TODOS.md` or `TODOS-DONE.md` edits needs no marker. A PASS report with
+findings says what a further change costs.
+
+**Rejected, with what would reopen each:**
+
+- **Changes-only reviews.** In 15 trial reviews they found 0 of 4 blockers that a full rerun
+  had found, at a similar cost. Reopen if reviews get much slower or dearer, and only with a
+  trial that finds those four.
+- **Excluding `DECISIONS.md` from the diff hash or from the gate.** `compliance` reads it as
+  the record of rulings, so a branch could rewrite the ruling it is judged against after its
+  PASS. One of the four blockers was a self-justifying entry there.
+- **Excluding every `.md` file.** Docs can be served pages, contracts or agent instructions.
+- **Rerunning only the reviewer that failed.** The four blockers came from reviewers that had
+  passed.
+- **Wider impact classes.** The fixes that prompted this mixed Python, JavaScript, tests and
+  docs, so they would still have cancelled reuse.
+
+**Accepted cost.** Personal data written into the backlog files is not reviewed. After a PASS
+that was already so. A pushed credential there is still caught by the hook's scan where
+Gitleaks is installed.
+
 ## RESOLVED — the branch under review configured the gate's own scanners
 
 **Date:** 2026-12-17 · **Version:** 0.47.0 (unreleased)

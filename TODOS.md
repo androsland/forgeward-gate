@@ -557,14 +557,6 @@ preferring to delete a weightless detail rather than correct it.
   re-rounds, not a typical one. Do not generalize the 5 to code PRs without measuring one.
   (operational note, 2026-08-17) **Priority:** P3
 
-- **Build the "already covered" check, once `docs/rerun-cost-design.md` is accepted.** A gate
-  started on a `TODOS.md`-only commit after a PASS launches every affected reviewer and
-  withdraws a PASS the push hook would still accept. It happened in 8 of 49 recorded reruns
-  after a PASS and launched 43 reviewers. The design also lets a push of only
-  `TODOS.md` and `TODOS-DONE.md` through without a gate, adds a line to the PASS report, and
-  records why changes-only reviews were rejected. (rerun cost measurements, 2026-12-22)
-  **Priority:** P2
-
 ## Reviewers
 
 The twelve entries below were re-filed BY HAND from the orphaned commit `19d4fa8` when
@@ -3249,6 +3241,14 @@ never about `master`.**
 Pass 4 (2026-08-18) cleared the deferral the 0.13.0 entry recorded: that split was held
 back deliberately so a four-figure prose diff would not bury a script change, and it
 shipped on its own branch instead.
+
+- **A gate that would change nothing does not start, and backlog notes need no gate.**
+  (0.48.0, branch `feat/already-covered`, 2026-12-22.) Retires the P2 "Build the "already
+  covered" check" from the same day's rerun measurements. `forgeward-pre-push.sh --covers`
+  answers from the hook's own functions, and the skill and the host ask it before they
+  withdraw a PASS. Both hooks let through a push that adds only root `TODOS.md` or
+  `TODOS-DONE.md` edits, judged commit by commit against the destination branch. Changes-only
+  reviews were measured and rejected (`DECISIONS.md`).
 
 - **The branch under review no longer configures the gate's own scanners.** (0.47.0,
   branch `fix/reviewer-scanner-trust`, 2026-12-17.) Retires four `## Reviewers` entries from
