@@ -412,8 +412,8 @@ notes_only() { # notes_only <tip> <remote> <destination-commit, empty for a new 
   [ -n "$list" ] || return 1
   while read -r commit parent extra; do
     if [ -z "$parent" ] || [ -n "$extra" ]; then return 1; fi
-    # `.gitmodules` can hide a submodule bump, and `diff.relative` the rest of the tree.
-    changes="$(git -c diff.relative=false diff-tree -r --raw --no-renames \
+    # `.gitmodules` can hide a submodule bump from a diff that does not say otherwise.
+    changes="$(git diff-tree -r --raw --no-renames \
       --ignore-submodules=none "$parent" "$commit" -- 2>/dev/null)" || return 1
     [ -n "$changes" ] || return 1
     while IFS=$'\t' read -r meta path; do

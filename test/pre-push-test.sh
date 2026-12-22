@@ -1560,7 +1560,8 @@ git -C "$Q" update-index --cacheinfo "160000,$n2_sub,s"; git -C "$Q" commit -qm 
 qrefused "$n2_sub" || n2_bad="$n2_bad [ignored-submodule:hook rc=$RC]"
 git -C "$Q" checkout -q -f main
 # What this machine reads must be what is sent: a replacement object swaps the code commit
-# for a notes one locally, and `diff.relative` hides everything outside the caller's folder.
+# for a notes one locally. `diff.relative` would hide everything outside the caller's folder
+# from `git diff`; diff-tree does not read it, and this row pins that.
 qbranch n2-fake; qadd TODOS.md x; n2_fake="$(qhead)"
 qbranch n2-replace; qadd a.js x; git -C "$Q" replace "$(qhead)" "$n2_fake"; n2 replaced-commit
 git -C "$Q" replace -d "$(qhead)" >/dev/null 2>&1; git -C "$Q" checkout -q -f main
